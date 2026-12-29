@@ -39,6 +39,11 @@ socket: a sandbox for agent sessions, or kanpan and shikisha under a user of
 their own. Until then, the permission prompts of the agent CLIs (which show
 up as cards) are the guard.
 
+All agents share one token, so an agent can name another session in `from`.
+kanpan accepts a spawn proposal only from a live session id, which keeps the
+spawn limits from being skipped, but one agent can still speak as another.
+A token per session, handed over when kanpan opens it, fixes that.
+
 Phase 2 replaces the operator token with a passkey (WebAuthn) and a short
 session, with a fresh passkey check for kills, spawns and gates. An agent
 cannot use the operator's authenticator.

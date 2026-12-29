@@ -13,9 +13,9 @@ A session is idle from the last time kanpan saw its turns change or saw it
 anything but idle. kanpan does not know what happened before it started, so
 after a restart every session counts as active from then.
 
-An agent may propose spawns, within limits: a session another agent opened
-may not, and one agent may have only `kanpan_config:children()` live
-sessions it opened.
+An agent may propose spawns, within limits: it names its own live session in
+`from`, a session another agent opened may not, and one agent may have only
+`kanpan_config:children()` live sessions it opened.
 """.
 -behaviour(gen_server).
 
@@ -98,8 +98,11 @@ spawn_now(Json) ->
 -spec propose_spawn(dynamic(), binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
 propose_spawn(Json, From) ->
     case may_spawn(From) of
-        ok -> propose(Json, From);
-        {error, _} = E -> E
+        ok ->
+            {ok, N} = session_of(From),
+            propose(Json, integer_to_binary(N));
+        {error, _} = E ->
+            E
     end.
 
 propose(Json, From) ->
@@ -131,31 +134,41 @@ propose(Json, From) ->
     end.
 
 may_spawn(From) ->
+    Sessions = maps:get(sessions, snapshot()),
     case session_of(From) of
         {ok, N} ->
-            Sessions = maps:get(sessions, snapshot()),
-            Parents = [P || #{id := M, charter := #{parent := P}} <- Sessions, M =:= N],
-            Opened = [
-                M
-             || #{id := M, charter := #{parent := P}} <- Sessions,
-                M =/= N,
-                session_of(P) =:= {ok, N}
-            ],
-            case {[P || P <- Parents, opened_by_agent(P, N)], length(Opened)} of
-                {[_ | _], _} ->
-                    {error,
-                        ~"a session another agent opened may not spawn; ask your parent or the operator"};
-                {[], Count} ->
-                    case Count >= kanpan_config:children() of
-                        true ->
-                            {error,
-                                ~"you have opened as many live sessions as you may; retire one first"};
-                        false ->
-                            ok
-                    end
+            case [S || #{id := M} = S <- Sessions, M =:= N] of
+                [#{charter := Own}] -> limits(N, Own, Sessions);
+                _ -> {error, ~"from must be your own live session id"}
             end;
         error ->
-            ok
+            {error, ~"from must be your own live session id"}
+    end.
+
+limits(N, Own, Sessions) ->
+    Opened = [
+        M
+     || #{id := M, charter := #{parent := P}} <- Sessions,
+        M =/= N,
+        session_of(P) =:= {ok, N}
+    ],
+    case Own of
+        #{parent := P} ->
+            case opened_by_agent(P, N) of
+                true ->
+                    {error,
+                        ~"a session another agent opened may not spawn; ask your parent or the operator"};
+                false ->
+                    children(Opened)
+            end;
+        _ ->
+            children(Opened)
+    end.
+
+children(Opened) ->
+    case length(Opened) >= kanpan_config:children() of
+        true -> {error, ~"you have opened as many live sessions as you may; retire one first"};
+        false -> ok
     end.
 
 opened_by_agent(Parent, Self) ->
@@ -435,7 +448,14 @@ gates(Flows) ->
     ].
 
 gate_card(#{
-    id := F, kind := Kind, reason := Reason, dir := Dir, branch := Branch, pr := Pr, cost := Cost
+    id := F,
+    round := Round,
+    kind := Kind,
+    reason := Reason,
+    dir := Dir,
+    branch := Branch,
+    pr := Pr,
+    cost := Cost
 }) ->
     fun() ->
         Body = iolist_to_binary([
@@ -463,7 +483,7 @@ gate_card(#{
                 ~"kind" => ~"gate",
                 ~"risk" => ~"high"
             },
-            #{do => gate, flow => F}
+            #{do => gate, flow => F, round => Round}
         }
     end.
 
