@@ -1,0 +1,337 @@
+-module(kanpan_SUITE).
+-include_lib("common_test/include/ct.hrl").
+-include_lib("stdlib/include/assert.hrl").
+
+-export([all/0, init_per_suite/1, end_per_suite/1, init_per_testcase/2, end_per_testcase/2]).
+-export([
+    ask_pick_await/1,
+    undo/1,
+    guards/1,
+    agent_cannot_pick/1,
+    permission/1,
+    gate/1,
+    spawn/1,
+    reaper/1,
+    restart/1
+]).
+
+-define(PORT, 4079).
+
+all() ->
+    [ask_pick_await, undo, guards, agent_cannot_pick, permission, gate, spawn, reaper, restart].
+
+init_per_suite(Config) ->
+    {ok, _} = application:ensure_all_started(inets),
+    Config.
+
+end_per_suite(_Config) ->
+    ok.
+
+init_per_testcase(_Case, Config) ->
+    Base = filename:join(
+        "/tmp", "kanpan_ct_" ++ integer_to_list(erlang:unique_integer([positive]))
+    ),
+    Fake = filename:join(Base, "fake"),
+    Root = filename:join(Base, "root"),
+    ok = filelib:ensure_path(filename:join(Root, "repo")),
+    ok = filelib:ensure_path(Fake),
+    Script = filename:join(Fake, "shikisha"),
+    ok = file:write_file(Script, [
+        "#!/bin/sh\nD=",
+        Fake,
+        "\n",
+        "printf '%s\\n' \"$*\" >> $D/log\n",
+        "case \"$1\" in\n",
+        "  ls) cat $D/sessions 2>/dev/null || true ;;\n",
+        "  flows) cat $D/flows 2>/dev/null || true ;;\n",
+        "  show) printf 'r7 Bash\\n  command: rm -rf x\\n' ;;\n",
+        "  new) echo 99 ;;\n",
+        "esac\n"
+    ]),
+    ok = file:change_mode(Script, 8#700),
+    application:load(nova),
+    application:load(kanpan),
+    Env = [
+        {nova, [
+            {environment, test},
+            {json_lib, kanpan_json},
+            {cowboy_configuration, #{ip => {127, 0, 0, 1}, port => ?PORT}},
+            {bootstrap_application, kanpan},
+            {plugins, []}
+        ]},
+        {kanpan, [
+            {dir, filename:join(Base, "state")},
+            {shikisha, Script},
+            {roots, [Root]},
+            {grace, 300},
+            {poll, 500},
+            {idle, 3600}
+        ]}
+    ],
+    [[application:set_env(App, K, V) || {K, V} <- Kvs] || {App, Kvs} <- Env],
+    {ok, _} = application:ensure_all_started(kanpan),
+    [{base, Base}, {fake, Fake}, {root, Root} | Config].
+
+end_per_testcase(_Case, _Config) ->
+    application:stop(kanpan),
+    application:stop(nova),
+    ok.
+
+%% Cases
+
+ask_pick_await(_Config) ->
+    {201, #{~"id" := Id, ~"status" := ~"open"}} =
+        post(agent, "/api/cards", #{title => ~"Which?", options => [~"A", ~"B"], from => ~"57"}),
+    Self = self(),
+    T0 = erlang:monotonic_time(millisecond),
+    spawn_link(fun() ->
+        {ok, _} = inets:start(httpc, [{profile, waiter}]),
+        put(profile, waiter),
+        Self ! {awaited, get(agent, "/api/cards/" ++ binary_to_list(Id) ++ "?wait=10")}
+    end),
+    timer:sleep(100),
+    {200, #{~"status" := ~"pending", ~"choice" := ~"B"}} = post(operator, card(Id, "pick"), #{
+        choice => 2, note => ~"why not"
+    }),
+    receive
+        {awaited, {200, #{~"status" := ~"decided", ~"choice" := ~"B", ~"note" := ~"why not"}}} ->
+            ok;
+        {awaited, Other} ->
+            ct:fail({awaited, erlang:monotonic_time(millisecond) - T0, Other})
+    after 5000 -> ct:fail(no_answer)
+    end,
+    wait_until(fun() -> element(2, get(agent, "/api/cards/" ++ binary_to_list(Id))) end, fun(
+        #{~"delivery" := D}
+    ) ->
+        D =/= null
+    end).
+
+undo(_Config) ->
+    {201, #{~"id" := Id}} = post(agent, "/api/cards", #{
+        title => ~"Undo me", options => [~"A"], reply_to => 57
+    }),
+    {200, #{~"status" := ~"pending"}} = post(operator, card(Id, "pick"), #{choice => ~"A"}),
+    {200, #{~"status" := ~"open", ~"choice" := null}} = post(operator, card(Id, "undo"), #{}),
+    timer:sleep(500),
+    {200, #{~"status" := ~"open"}} = get(agent, "/api/cards/" ++ binary_to_list(Id)),
+    {200, #{~"status" := ~"pending"}} = post(operator, card(Id, "pick"), #{choice => ~"A"}),
+    timer:sleep(600),
+    {400, _} = post(operator, card(Id, "undo"), #{}),
+    wait_until(fun() -> log() end, fun(Log) ->
+        binary:match(Log, ~"send 57 Decision: A") =/= nomatch
+    end).
+
+guards(_Config) ->
+    {401, _} = request(get, "/api/state", [], none),
+    {401, _} = request(get, "/api/state", [{"authorization", "Bearer nope"}], none),
+    {421, _} = request(
+        get,
+        "/api/state",
+        [auth(operator), {"host", "evil.example:" ++ integer_to_list(?PORT)}],
+        none
+    ),
+    {415, _} = request(post, "/api/cards", [auth(agent)], {"text/plain", "{}"}),
+    {415, _} = request(
+        post,
+        "/api/cards",
+        [auth(agent), {"origin", "http://evil.example"}],
+        {"application/json", "{}"}
+    ),
+    {413, _} = post(agent, "/api/cards", #{title => binary:copy(~"x", 70000)}),
+    {400, _} = request(post, "/api/cards", [auth(agent)], {"application/json", "[1]"}),
+    {200, _} = get(operator, "/api/state").
+
+agent_cannot_pick(_Config) ->
+    {201, #{~"id" := Id}} = post(agent, "/api/cards", #{title => ~"Mine", options => [~"Yes"]}),
+    {403, _} = post(agent, card(Id, "pick"), #{choice => ~"Yes"}),
+    {403, _} = get(agent, "/api/state"),
+    {403, _} = post(agent, "/api/fleet/57/send", #{text => ~"hi"}),
+    {201, #{~"act" := ~"none"}} = post(agent, "/api/cards", #{
+        title => ~"Sneaky", act => #{do => ~"retire", session => 1}
+    }).
+
+permission(_Config) ->
+    sessions([
+        ~"57\twaiting\tauto\t3\t0.10\t/x\tr7\tBash: rm -rf x\tcleanup\tclaude\tclaude-opus-5-5\t-"
+    ]),
+    Card = wait_card(fun(#{~"kind" := K}) -> K =:= ~"permission" end),
+    #{
+        ~"id" := Id,
+        ~"options" := [~"Allow", ~"Deny"],
+        ~"title" := ~"Session 57 asks: Bash: rm -rf x"
+    } = Card,
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Deny", note => ~"not that"}),
+    wait_until(fun() -> log() end, fun(Log) ->
+        binary:match(Log, ~"deny 57 r7 not that") =/= nomatch
+    end),
+    sessions([~"57\twaiting\tauto\t3\t0.10\t/x\tr8\tBash: ls\tcleanup\tclaude\tclaude-opus-5-5\t-"]),
+    #{~"id" := Id2} = wait_card(fun(#{~"key" := K}) -> K =:= ~"perm:57:r8" end),
+    sessions([~"57\tworking\tauto\t4\t0.10\t/x\t-\t-\tcleanup\tclaude\tclaude-opus-5-5\t-"]),
+    wait_until(
+        fun() -> element(2, get(agent, "/api/cards/" ++ binary_to_list(Id2))) end,
+        fun(#{~"status" := S}) -> S =:= ~"withdrawn" end
+    ).
+
+gate(Config) ->
+    Fake = ?config(fake, Config),
+    ok = file:write_file(
+        filename:join(Fake, "flows"),
+        ~"20\tat_gate\t1\tready\t/d\topencode\tvibe\t/d/f\tbuild\tflow/20\t-\t3\t0.50\t60\tsmall\tm\tm\t10\n"
+    ),
+    #{~"id" := Id, ~"risk" := ~"high"} = wait_card(fun(#{~"kind" := K}) -> K =:= ~"gate" end),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Approve"}),
+    wait_until(fun() -> log() end, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end).
+
+spawn(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    Repo = <<Root/binary, "/repo">>,
+    Spec = #{
+        agent => ~"claude",
+        dir => Repo,
+        text => ~"Fix the flaky test",
+        purpose => ~"Fix flaky test in repo",
+        from => ~"57"
+    },
+    {400, _} = post(agent, "/api/fleet/spawn", maps:remove(from, Spec)),
+    {201, #{~"id" := Id, ~"kind" := ~"spawn", ~"from" := ~"57"}} = post(
+        agent, "/api/fleet/spawn", Spec
+    ),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Spawn"}),
+    wait_until(fun() -> log() end, fun(Log) ->
+        binary:match(Log, ~"title 99 Fix flaky test in repo") =/= nomatch
+    end),
+    Log = log(),
+    {match, _} = re:run(Log, ~"new --agent claude \\S+/repo You were started through kanpan"),
+    {match, _} = re:run(Log, ~"send 57 Spawned session 99"),
+    {200, #{~"deck" := #{~"charters" := [#{~"session" := 99, ~"parent" := ~"57"}]}}} = get(
+        operator, "/api/state"
+    ),
+    {400, _} = post(operator, "/api/fleet/spawn", Spec#{dir => ~"/etc"}),
+    {202, _} = post(operator, "/api/fleet/spawn", maps:remove(from, Spec)),
+    wait_until(fun() -> log() end, fun(L) -> length(binary:matches(L, ~"new --agent")) =:= 2 end).
+
+reaper(_Config) ->
+    application:set_env(kanpan, idle, 1),
+    sessions([~"54\tidle\tauto\t13\t0.00\t/x\t-\t-\told board\tvibe\t-\t-"]),
+    #{~"id" := Id, ~"recommend" := 1, ~"body" := Body} =
+        wait_card(fun(#{~"kind" := K}) -> K =:= ~"retire" end),
+    {_, _} = binary:match(Body, ~"No purpose recorded"),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Keep a day"}),
+    timer:sleep(2500),
+    {200, #{~"deck" := #{~"cards" := Cards}}} = get(operator, "/api/state"),
+    [] = [C || #{~"kind" := ~"retire"} = C <- Cards],
+    {201, #{~"kind" := ~"retire", ~"from" := ~"54"}} = post(agent, "/api/fleet/54/retire", #{
+        from => ~"54", reason => ~"done"
+    }),
+    {200, _} = post(operator, "/api/fleet/54/retire", #{}),
+    wait_until(fun() -> log() end, fun(Log) -> binary:match(Log, ~"close 54") =/= nomatch end).
+
+restart(_Config) ->
+    {201, #{~"id" := Id}} = post(agent, "/api/cards", #{
+        title => ~"Survive", options => [~"A", ~"B"]
+    }),
+    {201, #{~"id" := Id2}} = post(agent, "/api/cards", #{
+        title => ~"Mid-grace", options => [~"A"], reply_to => 5
+    }),
+    application:set_env(kanpan, grace, 2000),
+    ok = application:stop(kanpan),
+    {ok, _} = application:ensure_all_started(kanpan),
+    {200, _} = post(operator, card(Id2, "pick"), #{choice => ~"A"}),
+    ok = application:stop(kanpan),
+    {ok, _} = application:ensure_all_started(kanpan),
+    {200, #{~"status" := ~"open", ~"title" := ~"Survive"}} = get(
+        agent, "/api/cards/" ++ binary_to_list(Id)
+    ),
+    wait_until(fun() -> log() end, fun(Log) ->
+        binary:match(Log, ~"send 5 Decision: A") =/= nomatch
+    end).
+
+%% Helpers
+
+card(Id, Action) ->
+    "/api/cards/" ++ binary_to_list(Id) ++ "/" ++ Action.
+
+auth(Role) ->
+    {"authorization", "Bearer " ++ binary_to_list(kanpan_config:token(Role))}.
+
+get(Role, Path) ->
+    request(get, Path, [auth(Role)], none).
+
+post(Role, Path, Body) ->
+    request(post, Path, [auth(Role)], {"application/json", json:encode(Body)}).
+
+request(Method, Path, Headers0, Body) ->
+    Headers =
+        case lists:keymember("host", 1, Headers0) of
+            true -> Headers0;
+            false -> [{"host", "127.0.0.1:" ++ integer_to_list(?PORT)} | Headers0]
+        end,
+    Url = "http://127.0.0.1:" ++ integer_to_list(?PORT) ++ Path,
+    Req =
+        case Body of
+            none -> {Url, Headers};
+            {Type, Data} -> {Url, Headers, Type, iolist_to_binary(Data)}
+        end,
+    Profile =
+        case get(profile) of
+            undefined -> default;
+            P -> P
+        end,
+    {ok, {{_, Status, _}, _, Resp}} = httpc:request(
+        Method, Req, [{timeout, 20000}], [{body_format, binary}], Profile
+    ),
+    {Status, decode(Resp)}.
+
+decode(<<>>) ->
+    #{};
+decode(B) ->
+    try
+        json:decode(B)
+    catch
+        _:_ -> B
+    end.
+
+sessions(Lines) ->
+    {ok, Fake} = application:get_env(kanpan, shikisha),
+    ok = file:write_file(filename:join(filename:dirname(Fake), "sessions"), [[L, $\n] || L <- Lines]),
+    kanpan_fleet:tick().
+
+log() ->
+    {ok, Fake} = application:get_env(kanpan, shikisha),
+    case file:read_file(filename:join(filename:dirname(Fake), "log")) of
+        {ok, B} -> B;
+        _ -> <<>>
+    end.
+
+wait_card(Pred) ->
+    wait_until(
+        fun() ->
+            {200, #{~"deck" := #{~"cards" := Cards}}} = get(operator, "/api/state"),
+            Cards
+        end,
+        fun(Cards) -> [C || C <- Cards, safe(Pred, C)] =/= [] end
+    ),
+    {200, #{~"deck" := #{~"cards" := Cards}}} = get(operator, "/api/state"),
+    hd([C || C <- Cards, safe(Pred, C)]).
+
+safe(Pred, C) ->
+    try
+        Pred(C)
+    catch
+        _:_ -> false
+    end.
+
+wait_until(Get, Pred) ->
+    wait_until(Get, Pred, 50).
+
+wait_until(Get, _Pred, 0) ->
+    ct:fail({timeout, Get()});
+wait_until(Get, Pred, N) ->
+    V = Get(),
+    case safe(Pred, V) of
+        true ->
+            V;
+        false ->
+            timer:sleep(200),
+            wait_until(Get, Pred, N - 1)
+    end.

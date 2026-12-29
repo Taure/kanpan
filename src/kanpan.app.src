@@ -1,0 +1,19 @@
+%% -*- mode: erlang;erlang-indent-level: 4;indent-tabs-mode: nil -*-
+{application, kanpan, [
+    {description, "A deck for decisions and a fleet of agents"},
+    {vsn, git},
+    {registered, []},
+    {mod, {kanpan_app, []}},
+    {included_applications, []},
+    {applications, [
+        kernel,
+        stdlib,
+        crypto,
+        nova
+    ]},
+    {env, []},
+    {modules, []},
+    {maintainers, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.

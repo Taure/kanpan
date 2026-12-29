@@ -1,0 +1,494 @@
+-module(kanpan_fleet).
+-moduledoc """
+The fleet as kanpan sees it: the sessions and flows of shikisha, read with
+`shikisha ls` and `shikisha flows` every few seconds.
+
+What waits for the operator becomes a card: a session's permission request,
+a flow at its gate, and a session the reaper thinks has outlived its
+purpose. A card whose cause has gone (answered in the console, the session
+closed) is withdrawn. The reaper only ever asks: no session is closed
+without the operator's pick.
+
+A session is idle from the last time kanpan saw its turns change or saw it
+anything but idle. kanpan does not know what happened before it started, so
+after a restart every session counts as active from then.
+""".
+-behaviour(gen_server).
+
+-export([
+    start_link/0,
+    snapshot/0,
+    spawn_now/1,
+    propose_spawn/2,
+    send/2,
+    retire_now/1,
+    propose_retire/3,
+    charter/2
+]).
+-export([tick/0]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+
+-include_lib("kernel/include/logger.hrl").
+
+-define(POLL, 5000).
+-define(FLOWS_EVERY, 3).
+
+-type data() :: #{
+    sessions := [kanpan_shikisha:session()],
+    flows := [kanpan_shikisha:flow()],
+    seen := #{pos_integer() => {non_neg_integer(), integer()}},
+    asked := #{binary() => true},
+    error := binary() | undefined,
+    at := integer(),
+    ticks := non_neg_integer(),
+    poll := pos_integer()
+}.
+
+-spec start_link() -> gen_server:start_ret().
+start_link() ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+-doc "Sessions with their charters and idle time, flows, and the last error reading them.".
+-spec snapshot() -> map().
+snapshot() ->
+    case gen_server:call(?MODULE, snapshot) of
+        #{} = S -> S
+    end.
+
+-doc "Read the fleet now instead of at the next poll.".
+-spec tick() -> ok.
+tick() ->
+    ?MODULE ! tick,
+    ok.
+
+-doc "The operator opens a session from a spawn spec, at once.".
+-spec spawn_now(dynamic()) -> {ok, binary()} | {error, binary()}.
+spawn_now(Json) ->
+    case spec(Json, ~"operator") of
+        {ok, #{do := spawn, spec := #{title := Title}} = Act} ->
+            case
+                kanpan_deck:open(
+                    #{
+                        ~"title" => <<"Spawn: ", Title/binary>>,
+                        ~"options" => kanpan_act:options(spawn),
+                        ~"kind" => ~"spawn"
+                    },
+                    Act
+                )
+            of
+                {ok, #{id := Id}} ->
+                    case kanpan_deck:pick(Id, ~"Spawn", ~"") of
+                        {ok, _} -> {ok, Id};
+                        {error, _} = E -> E
+                    end;
+                {error, _} = E ->
+                    E
+            end;
+        {ok, _} ->
+            {error, ~"not a spawn"};
+        {error, _} = E ->
+            E
+    end.
+
+-doc "An agent asks to open a session. The operator decides on the card.".
+-spec propose_spawn(dynamic(), binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
+propose_spawn(Json, From) ->
+    case spec(Json, From) of
+        {ok,
+            #{
+                do := spawn,
+                spec := #{title := Title, purpose := Purpose, agent := Agent, dir := Dir}
+            } = Act} ->
+            Body = iolist_to_binary([
+                ~"Purpose: ",
+                Purpose,
+                ~"\n\nAgent: ",
+                Agent,
+                ~"\nIn: ",
+                Dir,
+                ~"\n\nTask:\n",
+                task(Json)
+            ]),
+            kanpan_deck:open(
+                #{
+                    ~"title" => <<"Agent ", From/binary, " wants to spawn: ", Title/binary>>,
+                    ~"body" => Body,
+                    ~"options" => kanpan_act:options(spawn),
+                    ~"kind" => ~"spawn",
+                    ~"from" => From,
+                    ~"risk" => ~"high"
+                },
+                Act
+            );
+        {ok, _} ->
+            {error, ~"not a spawn"};
+        {error, _} = E ->
+            E
+    end.
+
+spec(Json, Parent) ->
+    case kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => with_parent(Json, Parent)}) of
+        {ok, #{do := spawn, spec := #{dir := Dir}}} = Ok ->
+            case kanpan_config:allowed(Dir) of
+                true -> Ok;
+                false -> {error, ~"dir is not a directory under a root kanpan may spawn in"}
+            end;
+        Other ->
+            Other
+    end.
+
+task(#{~"text" := T}) when is_binary(T) -> kanpan_card:clip(T, 2000);
+task(_) -> ~"".
+
+with_parent(#{} = Json, Parent) -> Json#{~"parent" => Parent};
+with_parent(Json, _) -> Json.
+
+-spec send(pos_integer(), binary()) -> ok | {error, binary()}.
+send(Session, Text) ->
+    case Text of
+        ~"" -> {error, ~"text is required"};
+        _ -> kanpan_shikisha:send(Session, kanpan_card:clip(Text, 16000))
+    end.
+
+-doc "The operator closes a session at once.".
+-spec retire_now(pos_integer()) -> ok | {error, binary()}.
+retire_now(Session) ->
+    case kanpan_shikisha:close(Session) of
+        ok ->
+            _ = kanpan_deck:record(#{~"type" => ~"agent.retired", ~"session" => Session}),
+            tick();
+        {error, _} = E ->
+            E
+    end.
+
+-doc "An agent proposes that a session be retired, itself or one it opened.".
+-spec propose_retire(pos_integer(), binary(), binary()) ->
+    {ok, kanpan_card:card()} | {error, binary()}.
+propose_retire(Session, From, Reason) ->
+    Body = iolist_to_binary([~"Agent ", From, ~" says: ", kanpan_card:clip(Reason, 2000)]),
+    retire_card(Session, <<"done:", (integer_to_binary(Session))/binary>>, Body, From).
+
+-doc "Record what a session is for. The reaper asks about it after its idle limit.".
+-spec charter(pos_integer(), dynamic()) -> ok | {error, binary()}.
+charter(Session, #{~"purpose" := P} = Json) when is_binary(P), P =/= <<>> ->
+    Event0 = #{~"type" => ~"agent.chartered", ~"session" => Session, ~"purpose" => P},
+    Event =
+        case Json of
+            #{~"idle" := I} when is_integer(I), I >= 60 -> Event0#{~"idle" => I};
+            _ -> Event0
+        end,
+    case kanpan_deck:record(Event) of
+        ok -> ok;
+        {error, _} -> {error, ~"could not record the charter"}
+    end;
+charter(_, _) ->
+    {error, ~"purpose is required"}.
+
+-spec init([]) -> {ok, data()}.
+init([]) ->
+    self() ! tick,
+    {ok, #{
+        sessions => [],
+        flows => [],
+        seen => #{},
+        asked => #{},
+        error => undefined,
+        at => 0,
+        ticks => 0,
+        poll => poll()
+    }}.
+
+poll() ->
+    case application:get_env(kanpan, poll) of
+        {ok, P} when is_integer(P), P >= 500 -> P;
+        _ -> ?POLL
+    end.
+
+-spec handle_call(term(), gen_server:from(), data()) -> {reply, term(), data()}.
+handle_call(snapshot, _From, D) ->
+    {reply, view(D), D};
+handle_call(_, _From, D) ->
+    {reply, {error, unknown}, D}.
+
+-spec handle_cast(term(), data()) -> {noreply, data()}.
+handle_cast(_, D) ->
+    {noreply, D}.
+
+-spec handle_info(term(), data()) -> {noreply, data()}.
+handle_info(tick, #{poll := Poll} = D) ->
+    flush_ticks(),
+    D1 = read(D),
+    erlang:send_after(Poll, self(), tick),
+    {noreply, D1};
+handle_info(_, D) ->
+    {noreply, D}.
+
+flush_ticks() ->
+    receive
+        tick -> flush_ticks()
+    after 0 -> ok
+    end.
+
+read(#{ticks := Ticks, flows := OldFlows} = D) ->
+    Flows =
+        case Ticks rem ?FLOWS_EVERY of
+            0 -> kanpan_shikisha:flows();
+            _ -> {ok, OldFlows}
+        end,
+    case {kanpan_shikisha:sessions(), Flows} of
+        {{ok, Sessions}, {ok, Fs}} ->
+            D1 = D#{ticks := Ticks + 1, at := ms(), error := undefined},
+            Changed =
+                Sessions =/= maps:get(sessions, D) orelse Fs =/= OldFlows orelse
+                    maps:get(error, D) =/= undefined,
+            D2 = sync(Sessions, Fs, D1#{sessions := Sessions, flows := Fs}),
+            Changed andalso kanpan_feed:bump(),
+            D2;
+        {{error, Reason}, _} ->
+            failed(Reason, D#{ticks := Ticks + 1});
+        {_, {error, Reason}} ->
+            failed(Reason, D#{ticks := Ticks + 1})
+    end.
+
+failed(Reason, #{error := Old} = D) ->
+    Old =/= Reason andalso ?LOG_WARNING(#{msg => ~"cannot read the fleet", reason => Reason}),
+    Old =/= Reason andalso kanpan_feed:bump(),
+    D#{error := Reason}.
+
+sync(Sessions, Flows, #{asked := Asked} = D) ->
+    Now = ms(),
+    Seen = seen(Sessions, maps:get(seen, D), Now),
+    Charters = kanpan_deck:charters(),
+    Wanted = permissions(Sessions) ++ gates(Flows) ++ reap(Sessions, Seen, Charters, Now),
+    Keys = maps:from_list([{K, true} || {K, _} <- Wanted]),
+    [kanpan_deck:withdraw(K, ~"it no longer waits") || K := _ <- Asked, not is_map_key(K, Keys)],
+    New = [{K, Open} || {K, Open} <- Wanted, not is_map_key(K, Asked)],
+    [open(K, Open) || {K, Open} <- New],
+    Live = maps:from_list([{N, true} || #{id := N} <- Sessions]),
+    [
+        kanpan_deck:record(#{~"type" => ~"agent.retired", ~"session" => N})
+     || N := _ <- Charters, not is_map_key(N, Live)
+    ],
+    D#{seen := Seen, asked := Keys}.
+
+open(Key, Open) ->
+    case Open() of
+        {Fields, Act} ->
+            case kanpan_deck:open(Fields#{~"key" => Key}, Act) of
+                {ok, _} ->
+                    ok;
+                {error, Reason} ->
+                    ?LOG_WARNING(#{
+                        msg => ~"could not open a fleet card", key => Key, reason => Reason
+                    })
+            end;
+        skip ->
+            ok
+    end.
+
+seen(Sessions, Seen, Now) ->
+    maps:from_list([{N, since(S, maps:get(N, Seen, undefined), Now)} || #{id := N} = S <- Sessions]).
+
+since(#{turns := T, state := ~"idle"}, {T, Since}, _Now) -> {T, Since};
+since(#{turns := T}, _, Now) -> {T, Now}.
+
+permissions(Sessions) ->
+    [
+        {<<"perm:", (integer_to_binary(N))/binary, ":", R/binary>>, permission_card(S)}
+     || #{id := N, request := R} = S <- Sessions, is_binary(R)
+    ].
+
+permission_card(#{id := N, request := R, asks := Asks, title := Title}) ->
+    fun() ->
+        Detail =
+            case kanpan_shikisha:show(N) of
+                {ok, Text} -> Text;
+                {error, _} -> Asks
+            end,
+        case kanpan_card:act(#{~"do" => ~"allow", ~"session" => N, ~"request" => R}) of
+            {ok, Act} ->
+                {
+                    #{
+                        ~"title" => iolist_to_binary([
+                            ~"Session ", integer_to_binary(N), ~" asks: ", short(Asks)
+                        ]),
+                        ~"body" => iolist_to_binary([Title, ~"\n\n", Detail]),
+                        ~"options" => kanpan_act:options(allow),
+                        ~"kind" => ~"permission",
+                        ~"from" => integer_to_binary(N)
+                    },
+                    Act
+                };
+            {error, _} ->
+                skip
+        end
+    end.
+
+gates(Flows) ->
+    [
+        {
+            iolist_to_binary([~"gate:", integer_to_binary(F), ~":", integer_to_binary(R)]),
+            gate_card(Flow)
+        }
+     || #{id := F, round := R, state := ~"at_gate"} = Flow <- Flows
+    ].
+
+gate_card(#{
+    id := F, kind := Kind, reason := Reason, dir := Dir, branch := Branch, pr := Pr, cost := Cost
+}) ->
+    fun() ->
+        Body = iolist_to_binary([
+            ~"Kind: ",
+            Kind,
+            ~"\nWhy: ",
+            Reason,
+            ~"\nIn: ",
+            Dir,
+            ~"\nBranch: ",
+            Branch,
+            ~"\nPull request: ",
+            Pr,
+            ~"\nCost so far: ",
+            float_to_binary(Cost, [{decimals, 2}]),
+            ~"\n\nApprove pushes the branch and opens the pull request for a build."
+        ]),
+        {
+            #{
+                ~"title" => iolist_to_binary([
+                    ~"Flow ", integer_to_binary(F), ~" (", Kind, ~") is at its gate"
+                ]),
+                ~"body" => Body,
+                ~"options" => kanpan_act:options(gate),
+                ~"kind" => ~"gate",
+                ~"risk" => ~"high"
+            },
+            #{do => gate, flow => F}
+        }
+    end.
+
+reap(Sessions, Seen, Charters, Now) ->
+    Default = kanpan_config:idle() * 1000,
+    [
+        {
+            iolist_to_binary([~"retire:", integer_to_binary(N), ~":", integer_to_binary(Since)]),
+            reap_card(S, Charter, Now - Since)
+        }
+     || #{id := N, state := ~"idle", flow := undefined} = S <- Sessions,
+        {_, Since} <- [maps:get(N, Seen)],
+        Charter <- [maps:get(N, Charters, undefined)],
+        Now - Since > limit(Charter, Default),
+        not kept(Charter, Now)
+    ].
+
+limit(undefined, Default) -> Default;
+limit(#{idle := I}, _) -> I * 1000.
+
+kept(#{until := U}, Now) -> U > Now;
+kept(undefined, _) -> false.
+
+reap_card(#{id := N} = S, Charter, IdleMs) ->
+    fun() ->
+        Why =
+            case Charter of
+                undefined ->
+                    ~"No purpose recorded: it was opened outside kanpan or before charters.";
+                #{purpose := P, parent := Parent} ->
+                    iolist_to_binary([~"Purpose: ", P, ~"\nOpened by: ", Parent])
+            end,
+        Body = iolist_to_binary([
+            Why,
+            ~"\n\nIdle for ",
+            duration(IdleMs),
+            ~" (as far as kanpan has seen).",
+            ~"\n",
+            describe(S)
+        ]),
+        {Fields, Act} = retire_fields(N, Body, undefined),
+        Rec =
+            case Charter of
+                undefined -> 1;
+                _ -> null
+            end,
+        {
+            Fields#{
+                ~"title" => iolist_to_binary([
+                    ~"Retire session ", integer_to_binary(N), ~"? ", short(maps:get(title, S))
+                ]),
+                ~"recommend" => Rec
+            },
+            Act
+        }
+    end.
+
+retire_card(Session, Key, Body, From) ->
+    {Fields, Act} = retire_fields(Session, Body, From),
+    kanpan_deck:open(Fields#{~"key" => Key}, Act).
+
+retire_fields(N, Body, From) ->
+    Fields0 = #{
+        ~"title" => iolist_to_binary([~"Retire session ", integer_to_binary(N), ~"?"]),
+        ~"body" => Body,
+        ~"options" => kanpan_act:options(retire),
+        ~"kind" => ~"retire",
+        ~"risk" => ~"high"
+    },
+    Fields =
+        case From of
+            undefined -> Fields0;
+            _ -> Fields0#{~"from" => From}
+        end,
+    {Fields, #{do => retire, session => N}}.
+
+describe(#{agent := Agent, model := Model, dir := Dir, turns := T, cost := C}) ->
+    iolist_to_binary([
+        Agent,
+        ~" ",
+        Model,
+        ~" in ",
+        Dir,
+        ~", ",
+        integer_to_binary(T),
+        ~" turns, $",
+        float_to_binary(C, [{decimals, 2}])
+    ]).
+
+short(T) ->
+    kanpan_card:clip(T, 80).
+
+duration(Ms) ->
+    Min = Ms div 60000,
+    case Min of
+        M when M < 120 -> <<(integer_to_binary(M))/binary, " min">>;
+        M when M < 2880 -> <<(integer_to_binary(M div 60))/binary, " h">>;
+        M -> <<(integer_to_binary(M div 1440))/binary, " days">>
+    end.
+
+view(#{sessions := Sessions, flows := Flows, seen := Seen, error := Error, at := At}) ->
+    Charters = kanpan_deck:charters(),
+    Now = ms(),
+    #{
+        sessions => [
+            S#{
+                charter => charter_json(maps:get(N, Charters, undefined)),
+                idle => idle_of(S, maps:get(N, Seen, undefined), Now),
+                request => null_if(maps:get(request, S)),
+                flow => null_if(maps:get(flow, S))
+            }
+         || #{id := N} = S <- Sessions
+        ],
+        flows => Flows,
+        error => null_if(Error),
+        at => At
+    }.
+
+charter_json(undefined) -> null;
+charter_json(C) -> C.
+
+idle_of(#{state := ~"idle"}, {_, Since}, Now) -> (Now - Since) div 1000;
+idle_of(_, _, _) -> 0.
+
+null_if(undefined) -> null;
+null_if(V) -> V.
+
+ms() ->
+    erlang:system_time(millisecond).

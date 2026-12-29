@@ -1,0 +1,102 @@
+-module(kanpan_state_tests).
+-include_lib("eunit/include/eunit.hrl").
+
+opened(Id, Extra) ->
+    #{
+        ~"type" => ~"card.opened",
+        ~"card" => maps:merge(
+            #{~"id" => Id, ~"created" => 1, ~"title" => ~"T", ~"options" => [~"A", ~"B"]}, Extra
+        )
+    }.
+
+run(Events) ->
+    lists:foldl(fun kanpan_state:apply/2, kanpan_state:new(), Events).
+
+flow_test() ->
+    S = run([
+        opened(~"a", #{}),
+        #{
+            ~"type" => ~"card.picked",
+            ~"id" => ~"a",
+            ~"choice" => ~"A",
+            ~"note" => ~"",
+            ~"deliver_at" => 9
+        }
+    ]),
+    ?assertMatch({ok, #{status := pending, choice := ~"A"}}, kanpan_state:card(~"a", S)),
+    S1 = kanpan_state:apply(#{~"type" => ~"card.unpicked", ~"id" => ~"a"}, S),
+    ?assertMatch({ok, #{status := open, choice := undefined}}, kanpan_state:card(~"a", S1)),
+    S2 = run([
+        opened(~"a", #{}),
+        #{
+            ~"type" => ~"card.picked",
+            ~"id" => ~"a",
+            ~"choice" => ~"A",
+            ~"note" => ~"",
+            ~"deliver_at" => 9
+        },
+        #{~"type" => ~"card.decided", ~"id" => ~"a"}
+    ]),
+    ?assertEqual([], kanpan_state:open(S2)),
+    ?assertMatch([#{id := ~"a"}], kanpan_state:undelivered(S2)),
+    S3 = kanpan_state:apply(
+        #{~"type" => ~"card.delivered", ~"id" => ~"a", ~"delivery" => ~"ok"}, S2
+    ),
+    ?assertEqual([], kanpan_state:undelivered(S3)).
+
+invalid_moves_test() ->
+    S = run([opened(~"a", #{})]),
+    ?assertEqual(S, kanpan_state:apply(#{~"type" => ~"card.decided", ~"id" => ~"a"}, S)),
+    ?assertEqual(S, kanpan_state:apply(#{~"type" => ~"card.dismissed", ~"id" => ~"nope"}, S)),
+    ?assertEqual(S, kanpan_state:apply(opened(~"a", #{~"title" => ~"again"}), S)),
+    ?assertEqual(S, kanpan_state:apply(#{~"type" => ~"what"}, S)).
+
+later_test() ->
+    S = run([opened(~"a", #{}), opened(~"b", #{}), #{~"type" => ~"card.later", ~"id" => ~"a"}]),
+    ?assertMatch([#{id := ~"b"}, #{id := ~"a"}], kanpan_state:open(S)).
+
+keyed_withdrawn_test() ->
+    S = run([opened(~"a", #{~"key" => ~"perm:1:r"})]),
+    ?assertMatch({ok, #{id := ~"a"}}, kanpan_state:keyed(~"perm:1:r", S)),
+    S1 = kanpan_state:apply(#{~"type" => ~"card.withdrawn", ~"id" => ~"a"}, S),
+    ?assertEqual({error, not_found}, kanpan_state:keyed(~"perm:1:r", S1)),
+    ?assertMatch([#{status := withdrawn}], kanpan_state:recent(S1)).
+
+charters_test() ->
+    S = run([
+        #{
+            ~"type" => ~"agent.chartered",
+            ~"session" => 4,
+            ~"purpose" => ~"fix",
+            ~"parent" => ~"57",
+            ~"idle" => 600
+        },
+        #{~"type" => ~"agent.kept", ~"session" => 4, ~"until" => 99}
+    ]),
+    ?assertEqual(
+        {ok, #{purpose => ~"fix", parent => ~"57", idle => 600, until => 99}},
+        kanpan_state:charter(4, S)
+    ),
+    S1 = kanpan_state:apply(#{~"type" => ~"agent.retired", ~"session" => 4}, S),
+    ?assertEqual(#{}, kanpan_state:charters(S1)),
+    S2 = run([
+        #{
+            ~"type" => ~"agent.chartered",
+            ~"session" => 5,
+            ~"purpose" => ~"x",
+            ~"parent" => ~"a b",
+            ~"idle" => 1
+        }
+    ]),
+    ?assertMatch({ok, #{parent := ~"operator", idle := 14400}}, kanpan_state:charter(5, S2)).
+
+trim_test() ->
+    Events = lists:append([
+        [
+            opened(integer_to_binary(N), #{}),
+            #{~"type" => ~"card.dismissed", ~"id" => integer_to_binary(N)}
+        ]
+     || N <- lists:seq(1, 210)
+    ]),
+    S = run(Events),
+    ?assertEqual(200, length(kanpan_state:recent(S))).

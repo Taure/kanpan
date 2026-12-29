@@ -1,0 +1,291 @@
+-module(kanpan_shikisha).
+-moduledoc """
+The fleet's backend: the `shikisha` commands for scripts. kanpan never
+reaches into the shikisha daemon any other way; its socket stays the only
+way in, and every request kanpan makes is one of the commands a script may
+run.
+
+The program is run by its full path, without a shell, with its output
+bounded and a time limit. Its path comes from the `shikisha` env of kanpan,
+or is `~/.local/bin/shikisha`; `shikisha_socket` sets
+`SHIKISHA_SOCKET` for it, so that kanpan can drive a daemon of its own.
+""".
+
+-export([sessions/0, flows/0, show/1]).
+-export([new/1, send/2, title/2, close/1, allow/2, deny/3]).
+-export([approve/1, reject/2, back/2]).
+-export([program/0, parse_sessions/1, parse_flows/1, run/2]).
+
+-export_type([session/0, flow/0]).
+
+-type session() :: #{
+    id := pos_integer(),
+    state := binary(),
+    mode := binary(),
+    turns := non_neg_integer(),
+    cost := float(),
+    dir := binary(),
+    request := binary() | undefined,
+    asks := binary(),
+    title := binary(),
+    agent := binary(),
+    model := binary(),
+    flow := pos_integer() | undefined
+}.
+
+-type flow() :: #{
+    id := pos_integer(),
+    state := binary(),
+    round := non_neg_integer(),
+    reason := binary(),
+    dir := binary(),
+    author := binary(),
+    reviewer := binary(),
+    kind := binary(),
+    branch := binary(),
+    pr := binary(),
+    cost := float()
+}.
+
+-define(MAX_OUT, 1048576).
+-define(TIMEOUT, 15000).
+
+-spec sessions() -> {ok, [session()]} | {error, binary()}.
+sessions() ->
+    case run([~"ls"], ?TIMEOUT) of
+        {ok, Out} -> {ok, parse_sessions(Out)};
+        {error, _} = E -> E
+    end.
+
+-spec flows() -> {ok, [flow()]} | {error, binary()}.
+flows() ->
+    case run([~"flows"], ?TIMEOUT) of
+        {ok, Out} -> {ok, parse_flows(Out)};
+        {error, _} = E -> E
+    end.
+
+-doc "The permission request a session waits on, as `shikisha show` prints it.".
+-spec show(pos_integer()) -> {ok, binary()} | {error, binary()}.
+show(Id) ->
+    run([~"show", integer_to_binary(Id)], ?TIMEOUT).
+
+-doc "Open a session from a spawn spec. Its first prompt is `Text`.".
+-spec new(#{agent := binary(), model := binary() | undefined, dir := binary(), text := binary()}) ->
+    {ok, pos_integer()} | {error, binary()}.
+new(#{agent := Agent, model := Model, dir := Dir, text := Text}) ->
+    Flags =
+        case Model of
+            undefined -> [~"--agent", Agent];
+            _ -> [~"--agent", Agent, ~"--model", Model]
+        end,
+    case run([~"new" | Flags] ++ [Dir, Text], ?TIMEOUT) of
+        {ok, Out} -> number(Out);
+        {error, _} = E -> E
+    end.
+
+-spec send(pos_integer(), binary()) -> ok | {error, binary()}.
+send(Id, Text) ->
+    done(run([~"send", integer_to_binary(Id), Text], ?TIMEOUT)).
+
+-spec title(pos_integer(), binary()) -> ok | {error, binary()}.
+title(Id, Text) ->
+    done(run([~"title", integer_to_binary(Id), Text], ?TIMEOUT)).
+
+-spec close(pos_integer()) -> ok | {error, binary()}.
+close(Id) ->
+    done(run([~"close", integer_to_binary(Id)], ?TIMEOUT)).
+
+-spec allow(pos_integer(), binary()) -> ok | {error, binary()}.
+allow(Id, Request) ->
+    done(run([~"allow", integer_to_binary(Id), Request], ?TIMEOUT)).
+
+-spec deny(pos_integer(), binary(), binary()) -> ok | {error, binary()}.
+deny(Id, Request, ~"") ->
+    done(run([~"deny", integer_to_binary(Id), Request], ?TIMEOUT));
+deny(Id, Request, Reason) ->
+    done(run([~"deny", integer_to_binary(Id), Request, Reason], ?TIMEOUT)).
+
+-spec approve(pos_integer()) -> ok | {error, binary()}.
+approve(Flow) ->
+    done(run([~"flow", ~"approve", integer_to_binary(Flow)], ?TIMEOUT)).
+
+-spec reject(pos_integer(), binary()) -> ok | {error, binary()}.
+reject(Flow, ~"") ->
+    done(run([~"flow", ~"reject", integer_to_binary(Flow)], ?TIMEOUT));
+reject(Flow, Reason) ->
+    done(run([~"flow", ~"reject", integer_to_binary(Flow), Reason], ?TIMEOUT)).
+
+-spec back(pos_integer(), binary()) -> ok | {error, binary()}.
+back(Flow, Text) ->
+    done(run([~"flow", ~"back", integer_to_binary(Flow), Text], ?TIMEOUT)).
+
+-doc "The full path of the `shikisha` program, or why there is none.".
+-spec program() -> {ok, file:filename()} | {error, binary()}.
+program() ->
+    case application:get_env(kanpan, shikisha) of
+        {ok, Path} when is_list(Path) -> executable(Path);
+        {ok, Path} when is_binary(Path) -> executable(binary_to_list(Path));
+        _ -> executable(filename:join([os:getenv("HOME", "/"), ".local", "bin", "shikisha"]))
+    end.
+
+executable(Path) ->
+    case filename:pathtype(Path) =:= absolute andalso filelib:is_regular(Path) of
+        true -> {ok, Path};
+        false -> {error, ~"shikisha must be the full path of a program"}
+    end.
+
+-doc "Run `shikisha` with `Args`; its output when it exits 0.".
+-spec run([binary()], non_neg_integer()) -> {ok, binary()} | {error, binary()}.
+run(Args, Timeout) ->
+    case program() of
+        {ok, Path} ->
+            Port = open_port({spawn_executable, Path}, [
+                {args, Args},
+                {env, env()},
+                {cd, "/"},
+                binary,
+                exit_status,
+                use_stdio,
+                stderr_to_stdout,
+                hide
+            ]),
+            collect(Port, [], 0, erlang:monotonic_time(millisecond) + Timeout);
+        {error, _} = E ->
+            E
+    end.
+
+env() ->
+    case application:get_env(kanpan, shikisha_socket) of
+        {ok, Socket} when is_list(Socket), Socket =/= [] -> [{"SHIKISHA_SOCKET", Socket}];
+        _ -> []
+    end.
+
+collect(Port, Acc, Size, Deadline) when is_integer(Deadline) ->
+    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {Port, {data, Data}} when is_binary(Data), Size + byte_size(Data) =< ?MAX_OUT ->
+            collect(Port, [Acc, Data], Size + byte_size(Data), Deadline);
+        {Port, {data, _}} ->
+            stop(Port),
+            {error, ~"shikisha wrote too much"};
+        {Port, {exit_status, 0}} ->
+            {ok, iolist_to_binary(Acc)};
+        {Port, {exit_status, _}} ->
+            {error, message(iolist_to_binary(Acc))}
+    after Left ->
+        stop(Port),
+        {error, ~"shikisha did not answer in time"}
+    end.
+
+stop(Port) ->
+    try
+        port_close(Port)
+    catch
+        error:badarg -> ok
+    end.
+
+message(Out) ->
+    case kanpan_card:clip(string_trim(Out), 300) of
+        ~"" -> ~"shikisha failed";
+        M -> M
+    end.
+
+string_trim(B) ->
+    case string:trim(B) of
+        T when is_binary(T) -> T;
+        _ -> B
+    end.
+
+done({ok, _}) -> ok;
+done({error, _} = E) -> E.
+
+number(Out) ->
+    case string:to_integer(string_trim(Out)) of
+        {N, <<>>} when is_integer(N), N > 0 -> {ok, N};
+        _ -> {error, ~"shikisha printed no session id"}
+    end.
+
+-doc "Sessions from the lines of `shikisha ls`. A line that does not read is left out.".
+-spec parse_sessions(binary()) -> [session()].
+parse_sessions(Out) ->
+    [S || Line <- lines(Out), {ok, S} <- [session(binary:split(Line, ~"\t", [global]))]].
+
+session([Id, State, Mode, Turns, Cost, Dir, Request, Asks, Title, Agent, Model, Flow | _]) ->
+    case {int(Id), int(Turns), money(Cost)} of
+        {{ok, N}, {ok, T}, {ok, C}} when N > 0 ->
+            {ok, #{
+                id => N,
+                state => State,
+                mode => dash(Mode),
+                turns => T,
+                cost => C,
+                dir => Dir,
+                request => request(Request),
+                asks => dash(Asks),
+                title => Title,
+                agent => Agent,
+                model => dash(Model),
+                flow => owner(Flow)
+            }};
+        _ ->
+            error
+    end;
+session(_) ->
+    error.
+
+-doc "Flows from the lines of `shikisha flows`.".
+-spec parse_flows(binary()) -> [flow()].
+parse_flows(Out) ->
+    [F || Line <- lines(Out), {ok, F} <- [flow(binary:split(Line, ~"\t", [global]))]].
+
+flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, _Turns, Cost | _]) ->
+    case {int(Id), int(Round), money(Cost)} of
+        {{ok, N}, {ok, R}, {ok, C}} when N > 0 ->
+            {ok, #{
+                id => N,
+                state => State,
+                round => R,
+                reason => dash(Reason),
+                dir => Dir,
+                author => Author,
+                reviewer => dash(Reviewer),
+                kind => Kind,
+                branch => dash(Branch),
+                pr => dash(Pr),
+                cost => C
+            }};
+        _ ->
+            error
+    end;
+flow(_) ->
+    error.
+
+lines(Out) ->
+    [L || L <- binary:split(Out, ~"\n", [global]), L =/= <<>>].
+
+int(B) ->
+    case string:to_integer(B) of
+        {N, <<>>} when is_integer(N), N >= 0 -> {ok, N};
+        _ -> error
+    end.
+
+money(B) ->
+    try binary_to_float(B) of
+        F when F >= 0 -> {ok, F};
+        _ -> error
+    catch
+        error:badarg -> error
+    end.
+
+dash(~"-") -> <<>>;
+dash(B) -> B.
+
+request(~"-") -> undefined;
+request(<<>>) -> undefined;
+request(R) -> R.
+
+owner(B) ->
+    case int(B) of
+        {ok, N} when N > 0 -> N;
+        _ -> undefined
+    end.

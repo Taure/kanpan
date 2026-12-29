@@ -1,0 +1,72 @@
+-module(kanpan_shikisha_tests).
+-include_lib("eunit/include/eunit.hrl").
+
+sessions_test() ->
+    Out = iolist_to_binary([
+        ~"54\tidle\tsmart-approve\t13\t0.00\t/home/u/ai\t-\t-\told board\tvibe\tmistral-5-0-flash\t-\n",
+        ~"57\twaiting\tauto\t158\t11.05\t/home/u/ai\tr7\tBash: rm -rf x\tcleanup old\tclaude\tclaude-opus-5-5\t12\n",
+        ~"garbage line\n",
+        ~"x\tidle\tauto\t1\t0.00\t/\t-\t-\tt\tclaude\t-\t-\n"
+    ]),
+    ?assertMatch(
+        [
+            #{
+                id := 54,
+                state := ~"idle",
+                request := undefined,
+                asks := <<>>,
+                flow := undefined,
+                model := ~"mistral-5-0-flash"
+            },
+            #{id := 57, request := ~"r7", asks := ~"Bash: rm -rf x", cost := 11.05, flow := 12}
+        ],
+        kanpan_shikisha:parse_sessions(Out)
+    ).
+
+flows_test() ->
+    Out =
+        ~"20\tat_gate\t1\tmerge_failed\t/d\topencode\tvibe\t/d/f\ttask\tflow/20\thttps://x/pull/1\t3\t0.50\t60\tsmall\tm\tm\t10\n",
+    ?assertMatch(
+        [
+            #{
+                id := 20,
+                state := ~"at_gate",
+                round := 1,
+                reason := ~"merge_failed",
+                kind := ~"task",
+                pr := ~"https://x/pull/1",
+                cost := 0.5
+            }
+        ],
+        kanpan_shikisha:parse_flows(Out)
+    ).
+
+run_test_() ->
+    {setup,
+        fun() ->
+            Fake = filename:join(
+                "/tmp", "kanpan_fake_" ++ integer_to_list(erlang:unique_integer([positive]))
+            ),
+            ok = file:write_file(
+                Fake,
+                ~"#!/bin/sh\nif [ \"$1\" = fail ]; then echo nope >&2; exit 3; fi\nprintf '%s|' \"$@\"\n"
+            ),
+            ok = file:change_mode(Fake, 8#700),
+            application:set_env(kanpan, shikisha, Fake),
+            Fake
+        end,
+        fun(Fake) ->
+            file:delete(Fake),
+            application:unset_env(kanpan, shikisha)
+        end,
+        [
+            ?_assertEqual(
+                {ok, ~"send|1|a b; $(x)|"}, kanpan_shikisha:run([~"send", ~"1", ~"a b; $(x)"], 5000)
+            ),
+            ?_assertEqual({error, ~"nope"}, kanpan_shikisha:run([~"fail"], 5000))
+        ]}.
+
+relative_program_test() ->
+    application:set_env(kanpan, shikisha, "shikisha"),
+    ?assertMatch({error, _}, kanpan_shikisha:program()),
+    application:unset_env(kanpan, shikisha).

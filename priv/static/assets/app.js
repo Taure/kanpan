@@ -1,0 +1,374 @@
+"use strict";
+(() => {
+  const HOLD_MS = 800;
+  const state = { token: null, version: 0, data: null, tab: "deck", noteOpen: false, sayOpen: {} };
+
+  // Token: given once in the fragment (never sent to the server), kept in this browser.
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("t")) {
+    localStorage.setItem("kanpan.token", hash.get("t"));
+    history.replaceState(null, "", location.pathname);
+  }
+  state.token = localStorage.getItem("kanpan.token");
+
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") e.className = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return e;
+  }
+
+  async function api(method, path, body) {
+    const opts = { method, headers: { authorization: "Bearer " + state.token } };
+    if (body !== undefined) {
+      opts.headers["content-type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    let json = {};
+    try { json = await res.json(); } catch (_) { /* empty body */ }
+    if (res.status === 401) logout();
+    if (!res.ok) throw new Error(json.error || res.statusText);
+    return json;
+  }
+
+  function toast(text) {
+    const t = $("toast");
+    t.textContent = text;
+    t.classList.remove("hidden");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.add("hidden"), 3500);
+  }
+
+  function logout() {
+    localStorage.removeItem("kanpan.token");
+    state.token = null;
+    showTab("nologin");
+  }
+
+  function showTab(name) {
+    state.tab = name;
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name || (name === "nologin" && t.id === "nologin")));
+    document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  }
+
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+  // Live: wait for the version to move, then read the whole state again.
+  async function loop() {
+    for (;;) {
+      if (!state.token) return;
+      try {
+        await refresh();
+        $("link").className = "dot ok";
+        const w = await api("GET", "/api/wait?since=" + state.version + "&ms=25000");
+        if (w.version === state.version) continue;
+      } catch (e) {
+        $("link").className = "dot bad";
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
+
+  async function refresh() {
+    const s = await api("GET", "/api/state");
+    state.version = s.version;
+    state.data = s;
+    render();
+  }
+
+  function render() {
+    const { deck, fleet } = state.data;
+    const cards = deck.cards;
+    $("n-cards").textContent = cards.length ? String(cards.length) : "";
+    const active = fleet.sessions.filter((s) => s.state !== "idle").length;
+    $("n-fleet").textContent = fleet.sessions.length ? active + "/" + fleet.sessions.length : "";
+    document.title = cards.length ? "(" + cards.length + ") kanpan" : "kanpan";
+    renderDeck(cards);
+    renderFleet(fleet, deck.charters);
+    renderLog(deck.recent);
+  }
+
+  // Deck
+
+  function renderDeck(cards) {
+    const top = $("top");
+    const queue = $("queue");
+    top.replaceChildren();
+    queue.replaceChildren();
+    if (!cards.length) {
+      top.append(el("div", { class: "empty" }, el("div", { class: "big" }, "✓"), el("p", {}, "Nothing waits for you.")));
+      return;
+    }
+    const first = cards.find((c) => c.status === "pending") || cards[0];
+    top.append(card(first));
+    const rest = cards.filter((c) => c.id !== first.id);
+    if (rest.length) {
+      queue.append(el("h2", {}, rest.length + " more"));
+      rest.forEach((c) =>
+        queue.append(
+          el("div", { class: "queue-item", onclick: () => toast("Answer the top card first, or press Later.") },
+            el("span", { class: "k" }, c.kind || "ask"), el("span", { class: "t" }, c.title))
+        )
+      );
+    }
+  }
+
+  function card(c) {
+    const meta = el("div", { class: "meta" },
+      el("span", { class: "chip kind" }, c.kind || "ask"),
+      c.from ? el("span", { class: "chip" }, "from " + c.from) : null,
+      c.risk === "high" ? el("span", { class: "chip risk" }, "hold to confirm") : null,
+      el("span", {}, ago(c.created)));
+    const root = el("article", { class: "card" + (c.risk === "high" ? " high" : ""), "data-id": c.id },
+      meta, el("h3", {}, c.title),
+      c.body ? el("div", { class: "body" }, c.body) : null,
+      (c.dissent || []).map((d) => el("div", { class: "dissent" }, el("strong", {}, d.who + ": "), d.says)));
+    if (c.status === "pending") {
+      root.append(pendingView(c));
+    } else {
+      root.append(optionsView(c), noteView(), minorView(c));
+      swipe(root, c);
+    }
+    return root;
+  }
+
+  function optionsView(c) {
+    if (!c.options.length) {
+      const input = el("input", { id: "free", placeholder: "Your answer", maxlength: "4000" });
+      const send = el("button", { class: "primary", onclick: () => input.value.trim() && pick(c, input.value.trim()) }, "Send");
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && input.value.trim()) pick(c, input.value.trim()); });
+      return el("div", { class: "free" }, input, send);
+    }
+    return el("div", { class: "options" }, c.options.map((o, i) => {
+      const b = el("button", { class: "opt" + (c.recommend === i + 1 ? " rec" : ""), "data-n": String(i + 1) },
+        el("span", { class: "fill" }), el("span", { class: "n" }, String(i + 1)), el("span", {}, o));
+      if (c.risk === "high") hold(b, () => pick(c, o));
+      else b.addEventListener("click", () => pick(c, o));
+      return b;
+    }));
+  }
+
+  function noteView() {
+    const n = el("textarea", { id: "note", class: "note" + (state.noteOpen ? "" : " hidden"), rows: "2", maxlength: "1000", placeholder: "Note to the agent (optional)" });
+    return n;
+  }
+
+  function minorView(c) {
+    return el("div", { class: "minor" },
+      el("button", { onclick: () => act(c, "later") }, "Later ", el("kbd", {}, "L")),
+      el("button", { onclick: () => act(c, "dismiss") }, "Dismiss ", el("kbd", {}, "D")),
+      el("button", { class: "note-toggle", onclick: () => { state.noteOpen = !state.noteOpen; $("note").classList.toggle("hidden"); } }, "Note ", el("kbd", {}, "N")));
+  }
+
+  function pendingView(c) {
+    const total = Math.max(1, c.deliver_at - Date.now());
+    const bar = el("div", {});
+    const label = el("div", {}, "Sending ", el("strong", {}, c.choice), " …");
+    const wrap = el("div", { class: "pending" }, label, el("div", { class: "count-bar" }, bar),
+      el("button", { class: "primary undo", onclick: () => act(c, "undo") }, "Undo ", el("kbd", {}, "U")));
+    const tick = () => {
+      const left = c.deliver_at - Date.now();
+      bar.style.width = Math.max(0, (left / total) * 100) + "%";
+      if (left > 0 && wrap.isConnected) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    return wrap;
+  }
+
+  function hold(button, done) {
+    let timer = null;
+    const start = (e) => {
+      e.preventDefault();
+      button.classList.add("holding");
+      timer = setTimeout(() => { timer = null; button.classList.remove("holding"); done(); }, HOLD_MS);
+    };
+    const stop = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      button.classList.remove("holding");
+    };
+    button.addEventListener("pointerdown", start);
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => button.addEventListener(ev, stop));
+    button.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") start(e); });
+    button.addEventListener("keyup", stop);
+  }
+
+  function swipe(root, c) {
+    let x0 = null;
+    root.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") x0 = e.clientX; });
+    root.addEventListener("pointermove", (e) => {
+      if (x0 === null) return;
+      const dx = Math.min(0, e.clientX - x0);
+      root.style.transform = "translateX(" + dx + "px)";
+      root.style.opacity = String(1 + dx / 400);
+    });
+    root.addEventListener("pointerup", (e) => {
+      if (x0 === null) return;
+      const dx = e.clientX - x0;
+      x0 = null;
+      root.style.transform = "";
+      root.style.opacity = "";
+      if (dx < -120) act(c, "later");
+    });
+  }
+
+  async function pick(c, choice) {
+    const note = $("note") ? $("note").value : "";
+    try {
+      await api("POST", "/api/cards/" + c.id + "/pick", { choice, note });
+      state.noteOpen = false;
+      await refresh();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function act(c, action) {
+    try {
+      await api("POST", "/api/cards/" + c.id + "/" + action, {});
+      if (action === "undo") toast("Undone");
+      await refresh();
+    } catch (e) { toast(e.message); }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (state.tab !== "deck" || !state.data) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (e.key === "Escape") e.target.blur();
+      return;
+    }
+    const cards = state.data.deck.cards;
+    if (!cards.length) return;
+    const c = cards.find((x) => x.status === "pending") || cards[0];
+    if (c.status === "pending") {
+      if (e.key === "u") act(c, "undo");
+      return;
+    }
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= c.options.length) {
+      if (c.risk === "high") { toast("Hold the option to confirm"); return; }
+      pick(c, c.options[n - 1]);
+    } else if (e.key === "l") act(c, "later");
+    else if (e.key === "d") act(c, "dismiss");
+    else if (e.key === "n") { e.preventDefault(); state.noteOpen = true; $("note").classList.remove("hidden"); $("note").focus(); }
+  });
+
+  // Fleet
+
+  function renderFleet(fleet, charters) {
+    const err = $("fleet-error");
+    err.classList.toggle("hidden", !fleet.error);
+    err.textContent = fleet.error ? "Cannot read the fleet: " + fleet.error : "";
+    const list = $("sessions");
+    list.replaceChildren();
+    if (!fleet.sessions.length) list.append(el("p", { class: "hint" }, "No sessions."));
+    fleet.sessions.forEach((s) => list.append(session(s)));
+    const flows = $("flows");
+    flows.replaceChildren();
+    const live = fleet.flows.filter((f) => !["done", "failed", "rejected"].includes(f.state));
+    if (!live.length) flows.append(el("p", { class: "hint" }, "No flows at work."));
+    live.forEach((f) =>
+      flows.append(el("div", { class: "session" },
+        el("div", { class: "head" }, el("span", { class: "id" }, "#" + f.id), el("span", { class: "title" }, f.kind + " in " + f.dir),
+          el("span", { class: "state " + f.state }, f.state)),
+        el("div", { class: "sub" }, [f.author, f.reviewer].filter(Boolean).join(" / ") + " · round " + f.round + " · $" + f.cost.toFixed(2) + (f.pr ? " · " + f.pr : "")))));
+  }
+
+  function session(s) {
+    const c = s.charter;
+    const box = el("div", { class: "session" },
+      el("div", { class: "head" },
+        el("span", { class: "id" }, "#" + s.id),
+        el("span", { class: "title" }, s.title || "(untitled)"),
+        el("span", { class: "state " + s.state }, s.state)),
+      el("div", { class: "sub" },
+        [s.agent, s.model].filter(Boolean).join(" ") + " · " + s.turns + " turns · $" + s.cost.toFixed(2) +
+        (s.idle ? " · idle " + dur(s.idle) : "") + (s.flow ? " · flow #" + s.flow : "")),
+      c ? el("div", { class: "purpose" }, c.purpose, c.parent !== "operator" ? el("span", { class: "hint" }, " (opened by " + c.parent + ")") : null)
+        : el("div", { class: "purpose none" }, "No purpose recorded"));
+    const say = el("input", { placeholder: "Message to #" + s.id, maxlength: "16000" });
+    const sayRow = el("div", { class: "say" + (state.sayOpen[s.id] ? "" : " hidden") }, say,
+      el("button", { class: "primary", onclick: () => send(s, say) }, "Send"));
+    say.addEventListener("keydown", (e) => { if (e.key === "Enter") send(s, say); });
+    const retire = el("button", { class: "danger" }, el("span", { class: "fill" }), el("span", {}, "Hold to retire"));
+    hold(retire, () => retireNow(s));
+    box.append(el("div", { class: "acts" },
+      el("button", { onclick: () => { state.sayOpen[s.id] = !state.sayOpen[s.id]; sayRow.classList.toggle("hidden"); if (state.sayOpen[s.id]) say.focus(); } }, "Message"),
+      el("button", { onclick: () => charter(s) }, c ? "Change purpose" : "Set purpose"),
+      retire), sayRow);
+    return box;
+  }
+
+  async function send(s, input) {
+    const text = input.value.trim();
+    if (!text) return;
+    try {
+      await api("POST", "/api/fleet/" + s.id + "/send", { text });
+      input.value = "";
+      toast("Sent to #" + s.id);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function retireNow(s) {
+    try {
+      await api("POST", "/api/fleet/" + s.id + "/retire", {});
+      toast("Retired #" + s.id);
+      await refresh();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function charter(s) {
+    const purpose = prompt("What is #" + s.id + " for?", s.charter ? s.charter.purpose : "");
+    if (!purpose) return;
+    try {
+      await api("POST", "/api/fleet/" + s.id + "/charter", { purpose });
+      await refresh();
+    } catch (e) { toast(e.message); }
+  }
+
+  $("spawn-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = Object.fromEntries([...f.entries()].filter(([, v]) => String(v).trim() !== ""));
+    try {
+      await api("POST", "/api/fleet/spawn", body);
+      $("spawn-msg").textContent = "Spawning…";
+      e.target.reset();
+      setTimeout(() => ($("spawn-msg").textContent = ""), 4000);
+    } catch (err) { $("spawn-msg").textContent = err.message; }
+  });
+
+  // Log
+
+  function renderLog(recent) {
+    const list = $("recent");
+    list.replaceChildren();
+    if (!recent.length) list.append(el("p", { class: "hint" }, "Nothing decided yet."));
+    recent.forEach((c) =>
+      list.append(el("div", { class: "recent" },
+        el("div", { class: "t" }, c.title),
+        el("div", { class: "s" }, c.status + (c.choice ? ": " + c.choice : "") + (c.delivery ? " · " + c.delivery : "") + " · " + ago(c.created)))));
+  }
+
+  function ago(ms) {
+    return dur(Math.max(0, Math.round((Date.now() - ms) / 1000))) + " ago";
+  }
+
+  function dur(s) {
+    if (s < 90) return s + " s";
+    if (s < 5400) return Math.round(s / 60) + " min";
+    if (s < 172800) return Math.round(s / 3600) + " h";
+    return Math.round(s / 86400) + " days";
+  }
+
+  if (state.token) loop();
+  else showTab("nologin");
+})();

@@ -1,0 +1,95 @@
+-module(kanpan_card_tests).
+-include_lib("eunit/include/eunit.hrl").
+
+card(Extra) ->
+    {ok, C} = kanpan_card:new(
+        maps:merge(#{~"title" => ~"Pick", ~"options" => [~"A", ~"B"]}, Extra), 1
+    ),
+    C.
+
+new_test() ->
+    C = card(#{}),
+    ?assertMatch(#{title := ~"Pick", options := [~"A", ~"B"], status := open, act := none}, C),
+    ?assertEqual(36, byte_size(maps:get(id, C))).
+
+agent_cannot_give_act_test() ->
+    C = card(#{~"act" => #{~"do" => ~"retire", ~"session" => 3}}),
+    ?assertEqual(none, maps:get(act, C)).
+
+refusals_test_() ->
+    [
+        ?_assertMatch({error, _}, kanpan_card:new(#{}, 1)),
+        ?_assertMatch({error, _}, kanpan_card:new(#{~"title" => ~"  "}, 1)),
+        ?_assertMatch(
+            {error, _}, kanpan_card:new(#{~"title" => ~"t", ~"options" => [~"a", ~"a"]}, 1)
+        ),
+        ?_assertMatch(
+            {error, _},
+            kanpan_card:new(#{~"title" => ~"t", ~"options" => lists:duplicate(7, ~"x")}, 1)
+        ),
+        ?_assertMatch({error, _}, kanpan_card:new(#{~"title" => ~"t", ~"from" => ~"a b"}, 1)),
+        ?_assertMatch({error, _}, kanpan_card:new(#{~"title" => ~"t", ~"risk" => ~"huge"}, 1)),
+        ?_assertMatch({error, _}, kanpan_card:new(#{~"title" => ~"t", ~"key" => ~"a/b"}, 1)),
+        ?_assertMatch({error, _}, kanpan_card:new(~"no", 1))
+    ].
+
+choice_test_() ->
+    C = card(#{}),
+    [
+        ?_assertEqual({ok, ~"B"}, kanpan_card:choice(C, ~"B")),
+        ?_assertEqual({ok, ~"A"}, kanpan_card:choice(C, 1)),
+        ?_assertMatch({error, _}, kanpan_card:choice(C, 3)),
+        ?_assertMatch({error, _}, kanpan_card:choice(C, ~"C")),
+        ?_assertEqual(
+            {ok, ~"free text"}, kanpan_card:choice(card(#{~"options" => []}), ~" free text ")
+        )
+    ].
+
+restore_round_trip_test() ->
+    {ok, C} = kanpan_card:new(
+        #{~"title" => ~"T", ~"key" => ~"perm:3:r1"},
+        #{do => allow, session => 3, request => ~"r1"},
+        5
+    ),
+    Json = kanpan_json:decode(iolist_to_binary(json:encode(kanpan_card:fields(C)))),
+    {ok, Fields} = Json,
+    ?assertEqual({ok, C}, kanpan_card:restore(Fields)).
+
+acts_test_() ->
+    Spec = #{~"agent" => ~"claude", ~"dir" => ~"/tmp", ~"text" => ~"do it", ~"purpose" => ~"why"},
+    [
+        ?_assertMatch(
+            {ok, #{
+                do := spawn, spec := #{agent := ~"claude", title := ~"why", parent := ~"operator"}
+            }},
+            kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => Spec})
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => Spec#{~"agent" => ~"bash"}})
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => Spec#{~"dir" => ~"rel"}})
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => Spec#{~"model" => ~"--x"}})
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => Spec#{~"title" => ~"-t"}})
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"allow", ~"session" => 1, ~"request" => ~"a b"})
+        ),
+        ?_assertMatch({error, _}, kanpan_card:act(#{~"do" => ~"rm"})),
+        ?_assertMatch({ok, none}, kanpan_card:act(null))
+    ].
+
+answer_test() ->
+    C = (card(#{}))#{choice := ~"A", note := ~"soon"},
+    ?assertEqual(~"Decision: A\n(on: Pick)\nNote: soon", kanpan_card:answer(C)).
+
+clip_test_() ->
+    [
+        ?_assertEqual(~"ab", kanpan_card:clip(~"abc", 2)),
+        ?_assertEqual(~"a", kanpan_card:clip(~"aé", 2)),
+        ?_assertEqual(~"aé", kanpan_card:clip(~"aé", 3))
+    ].

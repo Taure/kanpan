@@ -1,0 +1,429 @@
+-module(kanpan_deck).
+-moduledoc """
+The deck: the one process that writes the journal and holds the state it
+projects. Every change is an event, appended and synced before the state
+moves, so a restart replays to the same deck.
+
+A pick is not final at once. It waits `grace` milliseconds, in which the
+operator can undo it; then the card is decided and its act runs in a process
+of its own (`kanpan_act`), whose result is journaled as `card.delivered`.
+After a restart the grace timers are armed again and decided cards whose act
+never reported are run again: delivery is at least once.
+""".
+-behaviour(gen_server).
+
+-export([start_link/0, start_link/1]).
+-export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
+-export([card/1, await/2, snapshot/0, record/1, charters/0]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
+
+-include_lib("kernel/include/logger.hrl").
+
+-define(GRACE, 5000).
+-define(RECENT, 30).
+-define(MAX_AWAIT, 55000).
+
+-type data() :: #{
+    journal := kanpan_journal:journal(),
+    state := kanpan_state:state(),
+    timers := #{binary() => reference()},
+    running := #{reference() => binary()},
+    waiters := #{binary() => [gen_server:from()]},
+    grace := non_neg_integer()
+}.
+
+-spec start_link() -> gen_server:start_ret().
+start_link() ->
+    start_link(journal_path()).
+
+-spec start_link(file:filename_all()) -> gen_server:start_ret().
+start_link(Path) ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, Path, []).
+
+-doc "A card from an agent: no act but an answer, and a reply to a session if it names one.".
+-spec ask(dynamic()) -> {ok, kanpan_card:card()} | {error, binary()}.
+ask(In) when is_map(In) ->
+    case reply_to(maps:get(~"reply_to", In, null)) of
+        {ok, Act} -> open(maps:without([~"reply_to", ~"act"], In), Act);
+        {error, _} = E -> E
+    end;
+ask(_) ->
+    {error, ~"a card is a JSON object"}.
+
+reply_to(null) -> {ok, none};
+reply_to(N) when is_integer(N), N > 0 -> {ok, #{do => reply, session => N}};
+reply_to(_) -> {error, ~"reply_to must be a session id"}.
+
+-doc "Open a card that does `Act` once decided. A card with the key of one still waiting is that one.".
+-spec open(dynamic(), kanpan_card:act()) -> {ok, kanpan_card:card()} | {error, binary()}.
+open(In, Act) ->
+    reply(gen_server:call(?MODULE, {open, In, Act})).
+
+-spec pick(binary(), dynamic(), dynamic()) -> {ok, kanpan_card:card()} | {error, binary()}.
+pick(Id, Choice, Note) ->
+    reply(gen_server:call(?MODULE, {pick, Id, Choice, Note})).
+
+-spec undo(binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
+undo(Id) ->
+    reply(gen_server:call(?MODULE, {undo, Id})).
+
+-spec later(binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
+later(Id) ->
+    reply(gen_server:call(?MODULE, {later, Id})).
+
+-spec dismiss(binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
+dismiss(Id) ->
+    reply(gen_server:call(?MODULE, {dismiss, Id})).
+
+-doc "Close the waiting card with `Key`: what it asked about has gone.".
+-spec withdraw(binary(), binary()) -> ok.
+withdraw(Key, Reason) ->
+    gen_server:cast(?MODULE, {withdraw, Key, Reason}).
+
+-spec card(binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
+card(Id) ->
+    reply(gen_server:call(?MODULE, {card, Id})).
+
+-doc "The card once it is closed, or as it stands after `Ms` (at most 55 s).".
+-spec await(binary(), non_neg_integer()) -> {ok, kanpan_card:card()} | {error, binary()}.
+await(Id, Ms) ->
+    Limit = min(Ms, ?MAX_AWAIT),
+    reply(gen_server:call(?MODULE, {await, Id, Limit}, Limit + 5000)).
+
+-doc "What a screen shows: the waiting cards, the latest closed ones and the charters.".
+-spec snapshot() -> map().
+snapshot() ->
+    case gen_server:call(?MODULE, snapshot) of
+        #{} = S -> S
+    end.
+
+-doc "Journal an event that is not about a card, such as a charter.".
+-spec record(map()) -> ok | {error, term()}.
+record(Event) ->
+    case gen_server:call(?MODULE, {record, Event}) of
+        ok -> ok;
+        {error, _} = E -> E
+    end.
+
+-spec charters() -> #{pos_integer() => kanpan_state:charter()}.
+charters() ->
+    case gen_server:call(?MODULE, charters) of
+        #{} = Cs -> Cs
+    end.
+
+reply({ok, #{id := _} = Card}) -> {ok, Card};
+reply({error, Reason}) when is_binary(Reason) -> {error, Reason}.
+
+journal_path() ->
+    filename:join(kanpan_config:dir(), "journal.jsonl").
+
+-spec init(file:filename_all()) -> {ok, data()} | {stop, term()}.
+init(Path) ->
+    process_flag(trap_exit, true),
+    case kanpan_journal:open(Path) of
+        {ok, Journal, Events} ->
+            State = replay(Events, kanpan_state:new()),
+            Data0 = #{
+                journal => Journal,
+                state => State,
+                timers => #{},
+                running => #{},
+                waiters => #{},
+                grace => grace()
+            },
+            Data1 = rearm(Data0),
+            ?LOG_INFO(#{msg => ~"deck opened", events => length(Events)}),
+            {ok, Data1};
+        {error, Reason} ->
+            {stop, Reason}
+    end.
+
+rearm(#{state := S} = D0) ->
+    Armed = arm_all(
+        [{Id, At} || #{id := Id, deliver_at := At} <- kanpan_state:pending(S), is_integer(At)], D0
+    ),
+    run_all([Id || #{id := Id} <- kanpan_state:undelivered(S)], Armed).
+
+arm_all([], D) -> D;
+arm_all([{Id, At} | Rest], D) -> arm_all(Rest, arm(Id, At, D)).
+
+run_all([], D) -> D;
+run_all([Id | Rest], D) -> run_all(Rest, run(Id, D)).
+
+grace() ->
+    case application:get_env(kanpan, grace) of
+        {ok, G} when is_integer(G), G >= 0, G =< 60000 -> G;
+        _ -> ?GRACE
+    end.
+
+replay([], State) -> State;
+replay([E | Rest], State) -> replay(Rest, kanpan_state:apply(E, State)).
+
+-spec handle_call(term(), gen_server:from(), data()) ->
+    {reply, term(), data()} | {noreply, data()}.
+handle_call({open, In, Act}, _From, #{state := S} = D) ->
+    case kanpan_card:new(In, Act, ms()) of
+        {ok, #{key := Key} = Card} when is_binary(Key) ->
+            case kanpan_state:keyed(Key, S) of
+                {ok, Same} -> {reply, {ok, Same}, D};
+                {error, not_found} -> opened(Card, D)
+            end;
+        {ok, Card} ->
+            opened(Card, D);
+        {error, _} = E ->
+            {reply, E, D}
+    end;
+handle_call({pick, Id, Choice, Note}, _From, #{state := S, grace := Grace} = D) when
+    is_binary(Id)
+->
+    case kanpan_state:card(Id, S) of
+        {ok, #{status := open} = Card} ->
+            case {kanpan_card:choice(Card, Choice), kanpan_card:note(Note)} of
+                {{ok, C}, {ok, N}} ->
+                    At = ms() + Grace,
+                    Event = #{
+                        ~"type" => ~"card.picked",
+                        ~"id" => Id,
+                        ~"choice" => C,
+                        ~"note" => N,
+                        ~"deliver_at" => At
+                    },
+                    case append(Event, D) of
+                        {ok, D1} -> {reply, current(Id, D1), arm(Id, At, D1)};
+                        {error, _} = E -> {reply, E, D}
+                    end;
+                {{error, _} = E, _} ->
+                    {reply, E, D};
+                {_, {error, _} = E} ->
+                    {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, {error, ~"the card is not open"}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such card"}, D}
+    end;
+handle_call({undo, Id}, _From, #{state := S, timers := Ts} = D) when is_binary(Id) ->
+    case kanpan_state:card(Id, S) of
+        {ok, #{status := pending}} ->
+            case append(#{~"type" => ~"card.unpicked", ~"id" => Id}, D) of
+                {ok, D1} ->
+                    cancel(maps:get(Id, Ts, undefined)),
+                    D2 = D1#{timers := maps:remove(Id, Ts)},
+                    {reply, current(Id, D2), D2};
+                {error, _} = E ->
+                    {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, {error, ~"too late to undo"}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such card"}, D}
+    end;
+handle_call({later, Id}, _From, D) when is_binary(Id) ->
+    simple(Id, open, ~"card.later", D);
+handle_call({dismiss, Id}, _From, D) when is_binary(Id) ->
+    {reply, Reply, D1} = simple(Id, open, ~"card.dismissed", D),
+    {reply, Reply, wake(Id, D1)};
+handle_call({card, Id}, _From, #{state := S} = D) when is_binary(Id) ->
+    {reply, found(kanpan_state:card(Id, S)), D};
+handle_call({await, Id, Limit}, From, #{state := S, waiters := Ws} = D) when
+    is_binary(Id), is_integer(Limit), Limit >= 0
+->
+    case kanpan_state:card(Id, S) of
+        {ok, #{status := Status}} when Status =:= open; Status =:= pending ->
+            erlang:send_after(Limit, self(), {await_timeout, Id, From}),
+            {noreply, D#{waiters := Ws#{Id => [From | maps:get(Id, Ws, [])]}}};
+        {ok, Card} ->
+            {reply, {ok, Card}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such card"}, D}
+    end;
+handle_call(snapshot, _From, #{state := S, journal := #{seq := Seq}} = D) ->
+    Recent = lists:sublist(kanpan_state:recent(S), ?RECENT),
+    Charters = [C#{session => N} || N := C <- kanpan_state:charters(S)],
+    {reply,
+        #{
+            seq => Seq,
+            cards => [kanpan_card:json(C) || C <- kanpan_state:open(S)],
+            recent => [kanpan_card:json(C) || C <- Recent],
+            charters => Charters
+        },
+        D};
+handle_call({record, #{~"type" := Type} = Event}, _From, D) when is_binary(Type) ->
+    case binary:match(Type, ~"card.") of
+        {0, _} ->
+            {reply, {error, not_a_record}, D};
+        _ ->
+            case append(Event, D) of
+                {ok, D1} -> {reply, ok, D1};
+                {error, _} = E -> {reply, E, D}
+            end
+    end;
+handle_call(charters, _From, #{state := S} = D) ->
+    {reply, kanpan_state:charters(S), D};
+handle_call(_, _From, D) ->
+    {reply, {error, ~"unknown call"}, D}.
+
+-spec handle_cast(term(), data()) -> {noreply, data()}.
+handle_cast({withdraw, Key, Reason}, #{state := S, timers := Ts} = D) when is_binary(Key) ->
+    case kanpan_state:keyed(Key, S) of
+        {ok, #{id := Id}} ->
+            Event = #{~"type" => ~"card.withdrawn", ~"id" => Id, ~"reason" => Reason},
+            case append(Event, D) of
+                {ok, D1} ->
+                    cancel(maps:get(Id, Ts, undefined)),
+                    {noreply, wake(Id, D1#{timers := maps:remove(Id, Ts)})};
+                {error, _} ->
+                    {noreply, D}
+            end;
+        {error, not_found} ->
+            {noreply, D}
+    end;
+handle_cast(_, D) ->
+    {noreply, D}.
+
+-spec handle_info(term(), data()) -> {noreply, data()}.
+handle_info({decide, Id}, #{state := S, timers := Ts} = D) ->
+    D0 = D#{timers := maps:remove(Id, Ts)},
+    case kanpan_state:card(Id, S) of
+        {ok, #{status := pending}} ->
+            case append(#{~"type" => ~"card.decided", ~"id" => Id}, D0) of
+                {ok, D1} -> {noreply, run(Id, wake(Id, D1))};
+                {error, _} -> {noreply, D0}
+            end;
+        _ ->
+            {noreply, D0}
+    end;
+handle_info({acted, Id, Delivery, Events}, #{running := Rs} = D) when
+    is_binary(Id), is_binary(Delivery), is_list(Events)
+->
+    case [R || R := I <- Rs, I =:= Id] of
+        [Ref | _] ->
+            erlang:demonitor(Ref, [flush]),
+            D1 = journal_all([E || #{} = E <- Events], D#{running := maps:remove(Ref, Rs)}),
+            Event = #{~"type" => ~"card.delivered", ~"id" => Id, ~"delivery" => Delivery},
+            case append(Event, D1) of
+                {ok, D2} -> {noreply, D2};
+                {error, _} -> {noreply, D1}
+            end;
+        [] ->
+            {noreply, D}
+    end;
+handle_info({'DOWN', Ref, process, _, Reason}, #{running := Rs} = D) ->
+    case maps:take(Ref, Rs) of
+        {Id, Rs1} ->
+            ?LOG_WARNING(#{msg => ~"act crashed", card => Id, reason => Reason}),
+            Event = #{
+                ~"type" => ~"card.delivered", ~"id" => Id, ~"delivery" => ~"failed: the act crashed"
+            },
+            case append(Event, D#{running := Rs1}) of
+                {ok, D1} -> {noreply, D1};
+                {error, _} -> {noreply, D#{running := Rs1}}
+            end;
+        error ->
+            {noreply, D}
+    end;
+handle_info({await_timeout, Id, From}, #{waiters := Ws, state := S} = D) ->
+    case maps:get(Id, Ws, []) of
+        [] ->
+            {noreply, D};
+        Froms ->
+            case lists:member(From, Froms) of
+                true ->
+                    gen_server:reply(From, found(kanpan_state:card(Id, S))),
+                    {noreply, D#{waiters := waiting(Id, Froms -- [From], Ws)}};
+                false ->
+                    {noreply, D}
+            end
+    end;
+handle_info(_, D) ->
+    {noreply, D}.
+
+-spec terminate(term(), data()) -> ok.
+terminate(_Reason, #{journal := J}) ->
+    kanpan_journal:close(J).
+
+opened(#{id := Id} = Card, D) ->
+    case append(#{~"type" => ~"card.opened", ~"card" => kanpan_card:fields(Card)}, D) of
+        {ok, D1} -> {reply, current(Id, D1), D1};
+        {error, _} = E -> {reply, E, D}
+    end.
+
+simple(Id, Status, Type, #{state := S} = D) ->
+    case kanpan_state:card(Id, S) of
+        {ok, #{status := Status}} ->
+            case append(#{~"type" => Type, ~"id" => Id}, D) of
+                {ok, D1} -> {reply, current(Id, D1), D1};
+                {error, _} = E -> {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, {error, ~"the card is not open"}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such card"}, D}
+    end.
+
+append(Event, #{journal := J, state := S} = D) ->
+    case kanpan_journal:append(Event, J) of
+        {ok, Stamped, J1} ->
+            kanpan_feed:bump(),
+            {ok, D#{journal := J1, state := kanpan_state:apply(Stamped, S)}};
+        {error, Reason} = E ->
+            ?LOG_ERROR(#{msg => ~"journal append failed", reason => Reason}),
+            E
+    end.
+
+journal_all([], D) ->
+    D;
+journal_all([E | Rest], D) ->
+    case append(E, D) of
+        {ok, D1} -> journal_all(Rest, D1);
+        {error, _} -> journal_all(Rest, D)
+    end.
+
+current(Id, #{state := S}) ->
+    found(kanpan_state:card(Id, S)).
+
+found({ok, Card}) -> {ok, Card};
+found({error, not_found}) -> {error, ~"no such card"}.
+
+arm(Id, At, #{timers := Ts} = D) ->
+    Ref = erlang:send_after(max(0, At - ms()), self(), {decide, Id}),
+    D#{timers := Ts#{Id => Ref}}.
+
+cancel(undefined) ->
+    ok;
+cancel(Ref) when is_reference(Ref) ->
+    _ = erlang:cancel_timer(Ref),
+    ok.
+
+run(Id, #{state := S, running := Rs} = D) ->
+    case kanpan_state:card(Id, S) of
+        {ok, #{act := none}} ->
+            Event = #{
+                ~"type" => ~"card.delivered", ~"id" => Id, ~"delivery" => ~"read by the asker"
+            },
+            case append(Event, D) of
+                {ok, D1} -> D1;
+                {error, _} -> D
+            end;
+        {ok, Card} ->
+            {_Pid, Ref} = spawn_monitor(kanpan_act, run, [self(), Card]),
+            D#{running := Rs#{Ref => Id}};
+        {error, not_found} ->
+            D
+    end.
+
+wake(Id, #{waiters := Ws, state := S} = D) ->
+    case maps:take(Id, Ws) of
+        {Froms, Ws1} ->
+            Reply = found(kanpan_state:card(Id, S)),
+            [gen_server:reply(F, Reply) || F <- Froms],
+            D#{waiters := Ws1};
+        error ->
+            D
+    end.
+
+waiting(Id, [], Ws) -> maps:remove(Id, Ws);
+waiting(Id, Froms, Ws) -> Ws#{Id => Froms}.
+
+ms() ->
+    erlang:system_time(millisecond).

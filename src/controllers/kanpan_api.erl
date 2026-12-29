@@ -1,0 +1,184 @@
+-module(kanpan_api).
+-moduledoc """
+The HTTP API. Every route is behind `kanpan_auth`; what a route lets an
+agent do is decided here from the role of its token. An agent can ask, read
+a card and wait for it, read the fleet, record a charter, and propose a
+spawn or a retirement. Picking a card, acting on the fleet directly and the
+screen's own reads are the operator's.
+""".
+
+-export([state/1, wait/1, ask/1, card/1, act/1, fleet/1, new/1, retire/1, send/1, charter/1]).
+
+-define(MAX_BODY, 65536).
+
+-spec state(cowboy_req:req()) -> tuple().
+state(Req) ->
+    operator(Req, fun() ->
+        {json, 200, #{}, #{
+            version => kanpan_feed:now(),
+            deck => kanpan_deck:snapshot(),
+            fleet => kanpan_fleet:snapshot()
+        }}
+    end).
+
+-spec wait(cowboy_req:req()) -> tuple().
+wait(Req) ->
+    operator(Req, fun() ->
+        Since = int(qs(~"since", Req), 0),
+        Ms = int(qs(~"ms", Req), 25000),
+        {json, 200, #{}, #{version => kanpan_feed:wait(Since, Ms)}}
+    end).
+
+-spec ask(cowboy_req:req()) -> tuple().
+ask(Req) ->
+    with_body(Req, fun(Body) -> card_reply(kanpan_deck:ask(Body), 201) end).
+
+-spec card(cowboy_req:req()) -> tuple().
+card(#{bindings := #{~"id" := Id}} = Req) when is_binary(Id) ->
+    case int(qs(~"wait", Req), 0) of
+        0 -> card_reply(kanpan_deck:card(Id), 200);
+        S when is_integer(S) -> card_reply(kanpan_deck:await(Id, min(S, 55) * 1000), 200)
+    end.
+
+-spec act(cowboy_req:req()) -> tuple().
+act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id) ->
+    operator(Req, fun() ->
+        with_body(Req, fun(Body) ->
+            Result =
+                case Action of
+                    ~"pick" ->
+                        kanpan_deck:pick(
+                            Id, maps:get(~"choice", Body, null), maps:get(~"note", Body, null)
+                        );
+                    ~"undo" ->
+                        kanpan_deck:undo(Id);
+                    ~"later" ->
+                        kanpan_deck:later(Id);
+                    ~"dismiss" ->
+                        kanpan_deck:dismiss(Id);
+                    _ ->
+                        {error, ~"unknown action"}
+                end,
+            card_reply(Result, 200)
+        end)
+    end).
+
+-spec fleet(cowboy_req:req()) -> tuple().
+fleet(_Req) ->
+    {json, 200, #{}, kanpan_fleet:snapshot()}.
+
+-spec new(cowboy_req:req()) -> tuple().
+new(Req) ->
+    with_body(Req, fun(Body) ->
+        case role(Req) of
+            operator ->
+                case kanpan_fleet:spawn_now(Body) of
+                    {ok, CardId} -> {json, 202, #{}, #{card => CardId}};
+                    {error, Reason} -> fail(400, Reason)
+                end;
+            agent ->
+                case from(Body) of
+                    {ok, From} -> card_reply(kanpan_fleet:propose_spawn(Body, From), 201);
+                    error -> fail(400, ~"an agent names itself in from")
+                end
+        end
+    end).
+
+-spec retire(cowboy_req:req()) -> tuple().
+retire(#{bindings := #{~"id" := Sid}} = Req) ->
+    session(Sid, fun(N) ->
+        with_body(Req, fun(Body) ->
+            case role(Req) of
+                operator ->
+                    done(kanpan_fleet:retire_now(N));
+                agent ->
+                    case {from(Body), maps:get(~"reason", Body, ~"done")} of
+                        {{ok, From}, Reason} when is_binary(Reason) ->
+                            card_reply(kanpan_fleet:propose_retire(N, From, Reason), 201);
+                        _ ->
+                            fail(400, ~"an agent names itself in from, and reason is text")
+                    end
+            end
+        end)
+    end).
+
+-spec send(cowboy_req:req()) -> tuple().
+send(#{bindings := #{~"id" := Sid}} = Req) ->
+    operator(Req, fun() ->
+        session(Sid, fun(N) ->
+            with_body(Req, fun
+                (#{~"text" := Text}) when is_binary(Text) -> done(kanpan_fleet:send(N, Text));
+                (_) -> fail(400, ~"text is required")
+            end)
+        end)
+    end).
+
+-spec charter(cowboy_req:req()) -> tuple().
+charter(#{bindings := #{~"id" := Sid}} = Req) ->
+    session(Sid, fun(N) ->
+        with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body)) end)
+    end).
+
+operator(Req, Then) ->
+    case role(Req) of
+        operator -> Then();
+        agent -> fail(403, ~"this is the operator's")
+    end.
+
+role(#{auth_data := #{role := Role}}) -> Role;
+role(_) -> agent.
+
+with_body(Req, Then) ->
+    case cowboy_req:has_body(Req) of
+        false ->
+            Then(#{});
+        true ->
+            case cowboy_req:read_body(Req, #{length => ?MAX_BODY, period => 5000}) of
+                {ok, Bin, _} when byte_size(Bin) =< ?MAX_BODY ->
+                    case kanpan_json:decode(Bin) of
+                        {ok, #{} = Body} -> Then(Body);
+                        _ -> fail(400, ~"the body must be a JSON object")
+                    end;
+                _ ->
+                    fail(413, ~"the body is too large")
+            end
+    end.
+
+session(Sid, Then) ->
+    case int(Sid, 0) of
+        N when N > 0 -> Then(N);
+        _ -> fail(404, ~"no such session")
+    end.
+
+from(#{~"from" := F}) when is_binary(F), F =/= <<>> ->
+    case kanpan_card:key(F) of
+        {ok, B} when is_binary(B), byte_size(B) =< 64 -> {ok, B};
+        _ -> error
+    end;
+from(_) ->
+    error.
+
+card_reply({ok, Card}, Status) -> {json, Status, #{}, kanpan_card:json(Card)};
+card_reply({error, ~"no such card"}, _) -> fail(404, ~"no such card");
+card_reply({error, Reason}, _) -> fail(400, Reason).
+
+done(ok) -> {json, 200, #{}, #{ok => true}};
+done({error, Reason}) -> fail(400, Reason).
+
+fail(Status, Reason) ->
+    {json, Status, #{}, #{error => Reason}}.
+
+qs(Name, Req) ->
+    case lists:keyfind(Name, 1, cowboy_req:parse_qs(Req)) of
+        {_, V} when is_binary(V) -> V;
+        _ -> ~""
+    end.
+
+-spec int(dynamic(), non_neg_integer()) -> non_neg_integer().
+int(B, Default) when is_binary(B) ->
+    case string:to_integer(B) of
+        {N, <<>>} when is_integer(N), N >= 0 -> N;
+        _ -> Default
+    end;
+int(_, Default) ->
+    Default.

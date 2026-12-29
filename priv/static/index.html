@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0d1117">
+<title>kanpan</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan</div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
+    <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
+    <button role="tab" data-tab="log">Log</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-deck" class="tab on">
+    <div id="top"></div>
+    <div id="queue"></div>
+  </section>
+
+  <section id="tab-fleet" class="tab">
+    <div id="fleet-error" class="warn hidden"></div>
+    <div id="sessions"></div>
+    <h2>Flows</h2>
+    <div id="flows"></div>
+    <details id="spawn" class="panel">
+      <summary>Spawn an agent</summary>
+      <form id="spawn-form" autocomplete="off">
+        <label>Purpose <input name="purpose" required maxlength="1000" placeholder="What it is for, and when it is done"></label>
+        <label>Task <textarea name="text" required rows="4" maxlength="4000" placeholder="The first prompt"></textarea></label>
+        <div class="row">
+          <label>Agent <select name="agent"><option>claude</option><option>vibe</option><option>opencode</option><option>pi</option></select></label>
+          <label>Model <input name="model" maxlength="100" placeholder="default"></label>
+        </div>
+        <label>Directory <input name="dir" required maxlength="4096" placeholder="/home/you/ai/repo"></label>
+        <button type="submit" class="primary">Spawn</button>
+        <span class="hint" id="spawn-msg"></span>
+      </form>
+    </details>
+  </section>
+
+  <section id="tab-log" class="tab">
+    <div id="recent"></div>
+  </section>
+
+  <section id="nologin" class="tab">
+    <div class="panel">
+      <h2>No token</h2>
+      <p>Open the deck with the link that <code>bin/kanpan-link</code> prints. The token stays in this browser and never travels in a URL the server sees.</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="/assets/app.js"></script>
+</body>
+</html>
