@@ -113,3 +113,34 @@ trim_test() ->
     ]),
     S = run(Events),
     ?assertEqual(200, length(kanpan_state:recent(S))).
+
+essential_test() ->
+    Closed = dismissed(205),
+    Rest = [
+        opened(~"open", #{}),
+        #{~"type" => ~"card.later", ~"id" => ~"open"},
+        #{~"type" => ~"agent.chartered", ~"session" => 5, ~"purpose" => ~"old"},
+        #{~"type" => ~"agent.retired", ~"session" => 5},
+        #{~"type" => ~"agent.chartered", ~"session" => 5, ~"purpose" => ~"new"},
+        #{~"type" => ~"agent.kept", ~"session" => 5, ~"until" => 7},
+        #{~"type" => ~"agent.chartered", ~"session" => 6, ~"purpose" => ~"gone"},
+        #{~"type" => ~"agent.retired", ~"session" => 6},
+        #{~"type" => ~"unknown"}
+    ],
+    Events = numbered(Closed ++ Rest, 1),
+    S = run(Events),
+    Kept = kanpan_state:essential(Events, S),
+    ?assertEqual(S, run(Kept)),
+    ?assertEqual(length(Events) - 15, length(Kept)),
+    ?assertMatch({ok, #{purpose := ~"new", until := 7}}, kanpan_state:charter(5, S)).
+
+-spec numbered([kanpan_state:event()], pos_integer()) -> [kanpan_state:event()].
+numbered([], _) -> [];
+numbered([E | Rest], N) -> [E#{~"seq" => N} | numbered(Rest, N + 1)].
+
+-spec dismissed(non_neg_integer()) -> [kanpan_state:event()].
+dismissed(0) ->
+    [];
+dismissed(N) ->
+    Id = integer_to_binary(N),
+    dismissed(N - 1) ++ [opened(Id, #{}), #{~"type" => ~"card.dismissed", ~"id" => Id}].

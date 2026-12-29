@@ -135,7 +135,7 @@ journal_path() ->
 -spec init(file:filename_all()) -> {ok, data()} | {stop, term()}.
 init(Path) ->
     process_flag(trap_exit, true),
-    case kanpan_journal:open(Path) of
+    case load(Path) of
         {ok, Journal, Events} ->
             State = replay(Events, kanpan_state:new()),
             Data0 = #{
@@ -151,6 +151,44 @@ init(Path) ->
             {ok, Data1};
         {error, Reason} ->
             {stop, Reason}
+    end.
+
+load(Path) ->
+    case kanpan_journal:open(Path) of
+        {ok, Journal, Events} ->
+            case filelib:file_size(Path) > kanpan_config:compact_at() of
+                true -> compact(Path, Journal, Events);
+                false -> {ok, Journal, Events}
+            end;
+        {error, _} = E ->
+            E
+    end.
+
+compact(Path, Journal, Events) ->
+    State = replay(Events, kanpan_state:new()),
+    Kept = kanpan_state:essential(Events, State),
+    case replay(Kept, kanpan_state:new()) =:= State of
+        true ->
+            ok = kanpan_journal:close(Journal),
+            Archive = filename:join(
+                filename:dirname(Path),
+                ["journal-", integer_to_list(ms()), ".jsonl"]
+            ),
+            case kanpan_journal:rewrite(Path, Archive, Kept) of
+                ok ->
+                    ?LOG_INFO(#{
+                        msg => ~"journal compacted",
+                        events => length(Events),
+                        kept => length(Kept),
+                        archive => Archive
+                    });
+                {error, Reason} ->
+                    ?LOG_WARNING(#{msg => ~"journal not compacted", reason => Reason})
+            end,
+            kanpan_journal:open(Path);
+        false ->
+            ?LOG_WARNING(#{msg => ~"journal not compacted: the kept events give another state"}),
+            {ok, Journal, Events}
     end.
 
 rearm(#{state := S} = D0) ->

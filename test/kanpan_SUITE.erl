@@ -14,7 +14,8 @@
     reaper/1,
     lineage/1,
     restart/1,
-    interrupted/1
+    interrupted/1,
+    compaction/1
 ]).
 
 -define(PORT, 4079).
@@ -32,7 +33,8 @@ all() ->
         reaper,
         lineage,
         restart,
-        interrupted
+        interrupted,
+        compaction
     ].
 
 init_per_suite(Config) ->
@@ -83,7 +85,8 @@ init_per_testcase(_Case, Config) ->
             {poll, 500},
             {idle, 3600},
             {children, 3},
-            {orphan_grace, 900}
+            {orphan_grace, 900},
+            {compact_at, 16777216}
         ]}
     ],
     [[application:set_env(App, K, V) || {K, V} <- Kvs] || {App, Kvs} <- Env],
@@ -453,3 +456,22 @@ interrupted(Config) ->
     {_, _} = binary:match(D, ~"interrupted"),
     timer:sleep(1000),
     1 = length(binary:matches(log(), ~"new --agent")).
+
+compaction(Config) ->
+    {201, #{~"id" := A}} = post(agent, "/api/cards", #{title => ~"Keep me", options => [~"A"]}),
+    {201, #{~"id" := B}} = post(agent, "/api/cards", #{title => ~"Gone", options => [~"A"]}),
+    {200, _} = post(operator, card(B, "dismiss"), #{}),
+    {200, #{~"deck" := Deck}} = get(operator, "/api/state"),
+    application:set_env(kanpan, compact_at, 0),
+    ok = application:stop(kanpan),
+    {ok, _} = application:ensure_all_started(kanpan),
+    {200, #{~"deck" := Deck}} = get(operator, "/api/state"),
+    Base = ?config(base, Config),
+    true = is_list(Base),
+    [_] = filelib:wildcard(Base ++ "/state/journal-*.jsonl"),
+    {201, #{~"id" := C}} = post(agent, "/api/cards", #{title => ~"After", options => [~"A"]}),
+    application:set_env(kanpan, compact_at, 16777216),
+    ok = application:stop(kanpan),
+    {ok, _} = application:ensure_all_started(kanpan),
+    {200, #{~"deck" := #{~"cards" := Cards}}} = get(operator, "/api/state"),
+    [A, C] = [Id || #{~"id" := Id} <- Cards].

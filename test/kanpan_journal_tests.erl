@@ -53,3 +53,23 @@ gap_stops_test() ->
         ~"{\"seq\":1,\"at\":1,\"type\":\"a\"}\n{\"seq\":3,\"at\":1,\"type\":\"b\"}\n"
     ),
     ?assertEqual(1, length(Events)).
+
+rewrite_test() ->
+    P = path(),
+    {ok, J, []} = kanpan_journal:open(P),
+    {ok, _, J1} = kanpan_journal:append(#{~"type" => ~"x"}, J),
+    {ok, _, J2} = kanpan_journal:append(#{~"type" => ~"y"}, J1),
+    {ok, _, J3} = kanpan_journal:append(#{~"type" => ~"z"}, J2),
+    ok = kanpan_journal:close(J3),
+    {ok, Before} = file:read_file(P),
+    {ok, J4, [_, Y, Z]} = kanpan_journal:open(P),
+    ok = kanpan_journal:close(J4),
+    Archive = filename:join(filename:dirname(P), "journal-1.jsonl"),
+    ok = kanpan_journal:rewrite(P, Archive, [Y, Z]),
+    ?assertEqual({ok, Before}, file:read_file(Archive)),
+    ?assertEqual(8#600, maps:get(mode, file_mode(Archive)) band 8#777),
+    ?assertEqual(8#600, maps:get(mode, file_mode(P)) band 8#777),
+    {ok, J5, [#{~"seq" := 1, ~"type" := ~"y"}, #{~"seq" := 2, ~"type" := ~"z"}]} =
+        kanpan_journal:open(P),
+    {ok, #{~"seq" := 3}, J6} = kanpan_journal:append(#{~"type" => ~"w"}, J5),
+    kanpan_journal:close(J6).
