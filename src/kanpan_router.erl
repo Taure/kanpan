@@ -12,6 +12,9 @@ routes(_Environment) ->
             routes => [
                 {"/", "static/index.html"},
                 {"/favicon.ico", "static/favicon.ico"},
+                {"/manifest.json", "static/manifest.json", #{
+                    mimetype => ~"application/manifest+json"
+                }},
                 {"/assets/[...]", "static/assets"}
             ]
         },

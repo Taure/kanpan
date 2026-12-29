@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0d1117">
 <title>kanpan</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan</div>
+  <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan<button id="bell" class="bell hidden" type="button" title="Notify me of new cards when this tab is hidden">notify</button></div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
     <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
@@ -53,7 +55,7 @@
   <section id="nologin" class="tab">
     <div class="panel">
       <h2>No token</h2>
-      <p>Open the deck with the link that <code>bin/kanpan-link</code> prints. The token stays in this browser and never travels in a URL the server sees.</p>
+      <p>Open the deck with the link that <code>kanpan link</code> prints. The token stays in this browser and never travels in a URL the server sees.</p>
     </div>
   </section>
 </main>
