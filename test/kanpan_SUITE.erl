@@ -1,6 +1,5 @@
 -module(kanpan_SUITE).
 -include_lib("common_test/include/ct.hrl").
--include_lib("stdlib/include/assert.hrl").
 
 -export([all/0, init_per_suite/1, end_per_suite/1, init_per_testcase/2, end_per_testcase/2]).
 -export([
@@ -60,6 +59,7 @@ init_per_testcase(_Case, Config) ->
             {plugins, []}
         ]},
         {kanpan, [
+            {port, ?PORT},
             {dir, filename:join(Base, "state")},
             {shikisha, Script},
             {roots, [Root]},
@@ -118,7 +118,7 @@ undo(_Config) ->
     {200, #{~"status" := ~"pending"}} = post(operator, card(Id, "pick"), #{choice => ~"A"}),
     timer:sleep(600),
     {400, _} = post(operator, card(Id, "undo"), #{}),
-    wait_until(fun() -> log() end, fun(Log) ->
+    wait_until(fun log/0, fun(Log) ->
         binary:match(Log, ~"send 57 Decision: A") =/= nomatch
     end).
 
@@ -162,7 +162,7 @@ permission(_Config) ->
         ~"title" := ~"Session 57 asks: Bash: rm -rf x"
     } = Card,
     {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Deny", note => ~"not that"}),
-    wait_until(fun() -> log() end, fun(Log) ->
+    wait_until(fun log/0, fun(Log) ->
         binary:match(Log, ~"deny 57 r7 not that") =/= nomatch
     end),
     sessions([~"57\twaiting\tauto\t3\t0.10\t/x\tr8\tBash: ls\tcleanup\tclaude\tclaude-opus-5-5\t-"]),
@@ -181,7 +181,7 @@ gate(Config) ->
     ),
     #{~"id" := Id, ~"risk" := ~"high"} = wait_card(fun(#{~"kind" := K}) -> K =:= ~"gate" end),
     {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Approve"}),
-    wait_until(fun() -> log() end, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end).
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end).
 
 spawn(Config) ->
     Root = list_to_binary(?config(root, Config)),
@@ -198,7 +198,7 @@ spawn(Config) ->
         agent, "/api/fleet/spawn", Spec
     ),
     {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Spawn"}),
-    wait_until(fun() -> log() end, fun(Log) ->
+    wait_until(fun log/0, fun(Log) ->
         binary:match(Log, ~"title 99 Fix flaky test in repo") =/= nomatch
     end),
     Log = log(),
@@ -217,7 +217,7 @@ spawn(Config) ->
     {202, _} = post(operator, "/api/fleet/spawn", (maps:remove(from, Spec))#{
         dir => <<Root/binary, "/alias">>
     }),
-    wait_until(fun() -> log() end, fun(L) -> length(binary:matches(L, ~"new --agent")) =:= 2 end).
+    wait_until(fun log/0, fun(L) -> length(binary:matches(L, ~"new --agent")) =:= 2 end).
 
 reaper(_Config) ->
     application:set_env(kanpan, idle, 1),
@@ -233,7 +233,7 @@ reaper(_Config) ->
         from => ~"54", reason => ~"done"
     }),
     {200, _} = post(operator, "/api/fleet/54/retire", #{}),
-    wait_until(fun() -> log() end, fun(Log) -> binary:match(Log, ~"close 54") =/= nomatch end).
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"close 54") =/= nomatch end).
 
 restart(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{
@@ -251,7 +251,7 @@ restart(_Config) ->
     {200, #{~"status" := ~"open", ~"title" := ~"Survive"}} = get(
         agent, "/api/cards/" ++ binary_to_list(Id)
     ),
-    wait_until(fun() -> log() end, fun(Log) ->
+    wait_until(fun log/0, fun(Log) ->
         binary:match(Log, ~"send 5 Decision: A") =/= nomatch
     end).
 
@@ -296,7 +296,7 @@ request(Method, Path, Headers0, Body) ->
     Profile =
         case get(profile) of
             undefined -> default;
-            P -> P
+            P when is_atom(P) -> P
         end,
     {ok, {{_, Status, _}, _, Resp}} = httpc:request(
         Method, Req, [{timeout, 20000}], [{body_format, binary}], Profile
@@ -313,12 +313,17 @@ decode(B) ->
     end.
 
 sessions(Lines) ->
-    {ok, Fake} = application:get_env(kanpan, shikisha),
+    Fake = fake(),
     ok = file:write_file(filename:join(filename:dirname(Fake), "sessions"), [[L, $\n] || L <- Lines]),
     kanpan_fleet:tick().
 
+fake() ->
+    case application:get_env(kanpan, shikisha) of
+        {ok, F} when is_list(F) -> F
+    end.
+
 log() ->
-    {ok, Fake} = application:get_env(kanpan, shikisha),
+    Fake = fake(),
     case file:read_file(filename:join(filename:dirname(Fake), "log")) of
         {ok, B} -> B;
         _ -> <<>>

@@ -4,9 +4,7 @@
 allowed_test_() ->
     {setup,
         fun() ->
-            Root = filename:join(
-                "/tmp", "kanpan_root_" ++ integer_to_list(erlang:system_time(nanosecond))
-            ),
+            Root = "/tmp/kanpan_root_" ++ integer_to_list(erlang:system_time(nanosecond)),
             ok = filelib:ensure_path(filename:join(Root, "repo")),
             ok = file:make_symlink("/etc", filename:join(Root, "link")),
             ok = file:make_symlink("/", filename:join(Root, "slash")),

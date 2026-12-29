@@ -9,7 +9,7 @@ request with a body must be `application/json` and, if it carries an
 `Origin`, come from that same host.
 """.
 
--export([operator/1, anyone/1, hosts/0]).
+-export([operator/1, anyone/1, hosts/1]).
 
 -spec operator(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
 operator(Req) ->
@@ -21,7 +21,8 @@ anyone(Req) ->
 
 guard(Req, Roles) ->
     Host = cowboy_req:header(~"host", Req, ~""),
-    case lists:member(Host, hosts()) of
+    {_, Port} = cowboy_req:sock(Req),
+    case lists:member(Host, hosts(Port)) of
         false ->
             refuse(421, ~"unknown host");
         true ->
@@ -58,10 +59,10 @@ origin(undefined, _) ->
 origin(Origin, Host) ->
     Origin =:= <<"http://", Host/binary>> orelse Origin =:= <<"https://", Host/binary>>.
 
--doc "The `Host` headers kanpan answers to: loopback on its port, and the `hosts` env.".
--spec hosts() -> [binary()].
-hosts() ->
-    Port = integer_to_binary(kanpan_config:port()),
+-doc "The `Host` headers kanpan answers to: loopback on the port the request came in on, and the `hosts` env.".
+-spec hosts(inet:port_number()) -> [binary()].
+hosts(Number) ->
+    Port = integer_to_binary(Number),
     Extra =
         case application:get_env(kanpan, hosts) of
             {ok, L} when is_list(L) -> [unicode_bin(H) || H <- L];
