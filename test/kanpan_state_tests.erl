@@ -45,7 +45,15 @@ flow_test() ->
     S3 = kanpan_state:apply(
         #{~"type" => ~"card.delivered", ~"id" => ~"a", ~"delivery" => ~"ok"}, S2
     ),
-    ?assertEqual([], kanpan_state:undelivered(S3)).
+    ?assertEqual([], kanpan_state:undelivered(S3)),
+    S4 = kanpan_state:apply(#{~"type" => ~"card.started", ~"id" => ~"a"}, S2),
+    ?assertEqual([], kanpan_state:undelivered(S4)),
+    ?assertMatch([#{id := ~"a", delivery := ~"running"}], kanpan_state:interrupted(S4)),
+    S5 = kanpan_state:apply(
+        #{~"type" => ~"card.delivered", ~"id" => ~"a", ~"delivery" => ~"ok"}, S4
+    ),
+    ?assertEqual([], kanpan_state:interrupted(S5)),
+    ?assertEqual(S3, kanpan_state:apply(#{~"type" => ~"card.started", ~"id" => ~"a"}, S3)).
 
 invalid_moves_test() ->
     S = run([opened(~"a", #{})]),

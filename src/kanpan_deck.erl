@@ -157,7 +157,24 @@ rearm(#{state := S} = D0) ->
     Armed = arm_all(
         [{Id, At} || #{id := Id, deliver_at := At} <- kanpan_state:pending(S), is_integer(At)], D0
     ),
-    run_all([Id || #{id := Id} <- kanpan_state:undelivered(S)], Armed).
+    Run = [Id || #{id := Id} <- kanpan_state:undelivered(S)],
+    resume(kanpan_state:interrupted(S), run_all(Run, Armed)).
+
+resume([], D) ->
+    D;
+resume([#{id := Id, act := #{do := spawn}, choice := ~"Spawn"} | Rest], D) ->
+    Event = #{
+        ~"type" => ~"card.delivered",
+        ~"id" => Id,
+        ~"delivery" =>
+            ~"interrupted: it may have spawned a session; look at the fleet before spawning again"
+    },
+    case append(Event, D) of
+        {ok, D1} -> resume(Rest, D1);
+        {error, _} -> resume(Rest, D)
+    end;
+resume([#{id := Id} | Rest], D) ->
+    resume(Rest, run(Id, D)).
 
 arm_all([], D) -> D;
 arm_all([{Id, At} | Rest], D) -> arm_all(Rest, arm(Id, At, D)).
@@ -440,8 +457,13 @@ run(Id, #{state := S, running := Rs} = D) ->
                 {error, _} -> D
             end;
         {ok, Card} ->
-            {_Pid, Ref} = spawn_monitor(kanpan_act, run, [self(), Card]),
-            D#{running := Rs#{Ref => Id}};
+            case append(#{~"type" => ~"card.started", ~"id" => Id}, D) of
+                {ok, D1} ->
+                    {_Pid, Ref} = spawn_monitor(kanpan_act, run, [self(), Card]),
+                    D1#{running := Rs#{Ref => Id}};
+                {error, _} ->
+                    D
+            end;
         {error, not_found} ->
             D
     end.

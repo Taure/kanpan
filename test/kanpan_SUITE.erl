@@ -13,7 +13,8 @@
     spawn/1,
     reaper/1,
     lineage/1,
-    restart/1
+    restart/1,
+    interrupted/1
 ]).
 
 -define(PORT, 4079).
@@ -30,7 +31,8 @@ all() ->
         spawn,
         reaper,
         lineage,
-        restart
+        restart,
+        interrupted
     ].
 
 init_per_suite(Config) ->
@@ -58,7 +60,7 @@ init_per_testcase(_Case, Config) ->
         "  ls) cat $D/sessions 2>/dev/null || true ;;\n",
         "  flows) cat $D/flows 2>/dev/null || true ;;\n",
         "  show) printf 'r7 Bash\\n  command: rm -rf x\\n' ;;\n",
-        "  new) echo 99 ;;\n",
+        "  new) [ -f $D/slow ] && sleep 5; echo 99 ;;\n",
         "esac\n"
     ]),
     ok = file:change_mode(Script, 8#700),
@@ -433,3 +435,18 @@ wait_until(Get, Pred, N) ->
             timer:sleep(200),
             wait_until(Get, Pred, N - 1)
     end.
+
+interrupted(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    ok = file:write_file(filename:join(?config(fake, Config), "slow"), ~""),
+    {202, #{~"card" := Id}} = post(operator, "/api/fleet/spawn", #{
+        agent => ~"claude", dir => <<Root/binary, "/repo">>, text => ~"Go", purpose => ~"Once"
+    }),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"new --agent") =/= nomatch end),
+    ok = application:stop(kanpan),
+    ok = file:delete(filename:join(?config(fake, Config), "slow")),
+    {ok, _} = application:ensure_all_started(kanpan),
+    {200, #{~"delivery" := D}} = get(agent, "/api/cards/" ++ binary_to_list(Id)),
+    {_, _} = binary:match(D, ~"interrupted"),
+    timer:sleep(1000),
+    1 = length(binary:matches(log(), ~"new --agent")).
