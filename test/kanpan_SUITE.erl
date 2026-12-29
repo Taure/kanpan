@@ -308,7 +308,8 @@ lineage(Config) ->
     sessions([~"99\tidle\tauto\t1\t0.01\t/x\t-\t-\thelper\tclaude\tm\t-"]),
     #{~"recommend" := 1, ~"body" := Body} =
         wait_card(fun(#{~"kind" := K}) -> K =:= ~"retire" end),
-    {_, _} = binary:match(Body, ~"Its parent, session 57, is gone."),
+    {_, _} = binary:match(Body, ~"Opened by: session 57\nIts parent, session 57, is gone."),
+    {_, _} = binary:match(Body, ~"Idle for under a minute"),
     ok.
 
 restart(_Config) ->

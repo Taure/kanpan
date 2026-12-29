@@ -507,7 +507,7 @@ reap_card(#{id := N} = S, Charter, IdleMs, Orphan) ->
                 undefined ->
                     ~"No purpose recorded: it was opened outside kanpan or before charters.";
                 #{purpose := P, parent := Parent} ->
-                    iolist_to_binary([~"Purpose: ", P, ~"\nOpened by: ", Parent])
+                    iolist_to_binary([~"Purpose: ", P, ~"\nOpened by: ", who(Parent)])
             end,
         Lost =
             case Orphan of
@@ -576,6 +576,14 @@ describe(#{agent := Agent, model := Model, dir := Dir, turns := T, cost := C}) -
 short(T) ->
     kanpan_card:clip(T, 80).
 
+who(Parent) ->
+    case session_of(Parent) of
+        {ok, N} -> [~"session ", integer_to_binary(N)];
+        error -> Parent
+    end.
+
+duration(Ms) when Ms < 60000 ->
+    ~"under a minute";
 duration(Ms) ->
     Min = Ms div 60000,
     case Min of

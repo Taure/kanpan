@@ -331,7 +331,7 @@
       el("div", { class: "sub" },
         [s.agent, s.model].filter(Boolean).join(" ") + " · " + s.turns + " turns · $" + s.cost.toFixed(2) +
         (s.idle ? " · idle " + dur(s.idle) : "") + (s.flow ? " · flow #" + s.flow : "")),
-      c ? el("div", { class: "purpose" }, c.purpose, c.parent !== "operator" ? el("span", { class: "hint" }, " (opened by " + c.parent + ")") : null)
+      c ? el("div", { class: "purpose" }, c.purpose, c.parent !== "operator" ? el("span", { class: "hint" }, " (opened by " + (/^[0-9]+$/.test(c.parent) ? "session " + c.parent : c.parent) + ")") : null)
         : el("div", { class: "purpose none" }, "No purpose recorded"));
     const say = el("input", { placeholder: "Message to #" + s.id, maxlength: "16000" });
     const sayRow = el("div", { class: "say" + (state.sayOpen[s.id] ? "" : " hidden") }, say,
