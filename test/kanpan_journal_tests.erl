@@ -3,7 +3,7 @@
 
 path() ->
     Dir = filename:join([
-        "/tmp", "kanpan_journal_tests", integer_to_list(erlang:unique_integer([positive]))
+        "/tmp", "kanpan_journal_tests", integer_to_list(erlang:system_time(nanosecond))
     ]),
     filename:join(Dir, "journal.jsonl").
 

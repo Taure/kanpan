@@ -5,7 +5,7 @@ allowed_test_() ->
     {setup,
         fun() ->
             Root = filename:join(
-                "/tmp", "kanpan_root_" ++ integer_to_list(erlang:unique_integer([positive]))
+                "/tmp", "kanpan_root_" ++ integer_to_list(erlang:system_time(nanosecond))
             ),
             ok = filelib:ensure_path(filename:join(Root, "repo")),
             application:set_env(kanpan, roots, [Root]),
@@ -24,7 +24,7 @@ allowed_test_() ->
 
 tokens_test() ->
     Dir = filename:join(
-        "/tmp", "kanpan_tok_" ++ integer_to_list(erlang:unique_integer([positive]))
+        "/tmp", "kanpan_tok_" ++ integer_to_list(erlang:system_time(nanosecond))
     ),
     application:set_env(kanpan, dir, Dir),
     Op = kanpan_config:token(operator),

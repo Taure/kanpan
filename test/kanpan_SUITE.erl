@@ -29,7 +29,7 @@ end_per_suite(_Config) ->
 
 init_per_testcase(_Case, Config) ->
     Base = filename:join(
-        "/tmp", "kanpan_ct_" ++ integer_to_list(erlang:unique_integer([positive]))
+        "/tmp", "kanpan_ct_" ++ integer_to_list(erlang:system_time(nanosecond))
     ),
     Fake = filename:join(Base, "fake"),
     Root = filename:join(Base, "root"),
@@ -203,6 +203,9 @@ spawn(Config) ->
     Log = log(),
     {match, _} = re:run(Log, ~"new --agent claude \\S+/repo\n"),
     {match, _} = re:run(Log, ~"send 99 You are shikisha session 99"),
+    {match, _} = re:run(
+        Log, ~"KANPAN_URL=http://127.0.0.1:4079 KANPAN_DIR=\\S+ kanpan ask --from 99"
+    ),
     {match, _} = re:run(Log, ~"send 57 Spawned session 99"),
     {200, #{~"deck" := #{~"charters" := [#{~"session" := 99, ~"parent" := ~"57"}]}}} = get(
         operator, "/api/state"
