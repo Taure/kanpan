@@ -21,6 +21,7 @@
      {plugins, []}
  ]},
  {kanpan, [
+     {port, 4070},
      {grace, 5000},
      {poll, 5000},
      {idle, 14400}

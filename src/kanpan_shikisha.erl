@@ -161,7 +161,11 @@ env() ->
     end.
 
 collect(Port, Acc, Size, Deadline) when is_integer(Deadline) ->
-    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    Left =
+        case Deadline - erlang:monotonic_time(millisecond) of
+            L when L > 0 -> L;
+            _ -> 0
+        end,
     receive
         {Port, {data, Data}} when is_binary(Data), Size + byte_size(Data) =< ?MAX_OUT ->
             collect(Port, [Acc, Data], Size + byte_size(Data), Deadline);

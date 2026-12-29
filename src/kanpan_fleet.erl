@@ -303,11 +303,11 @@ sync(Sessions, Flows, #{asked := Asked} = D) ->
     Seen = seen(Sessions, maps:get(seen, D), Now),
     Charters = kanpan_deck:charters(),
     Wanted = permissions(Sessions) ++ gates(Flows) ++ reap(Sessions, Seen, Charters, Now),
-    Keys = maps:from_list([{K, true} || {K, _} <- Wanted]),
+    Keys = #{K => true || {K, _} <- Wanted},
     [kanpan_deck:withdraw(K, ~"it no longer waits") || K := _ <- Asked, not is_map_key(K, Keys)],
     New = [{K, Open} || {K, Open} <- Wanted, not is_map_key(K, Asked)],
     [open(K, Open) || {K, Open} <- New],
-    Live = maps:from_list([{N, true} || #{id := N} <- Sessions]),
+    Live = #{N => true || #{id := N} <- Sessions},
     [
         kanpan_deck:record(#{~"type" => ~"agent.retired", ~"session" => N})
      || N := _ <- Charters, not is_map_key(N, Live)
@@ -330,7 +330,7 @@ open(Key, Open) ->
     end.
 
 seen(Sessions, Seen, Now) ->
-    maps:from_list([{N, since(S, maps:get(N, Seen, undefined), Now)} || #{id := N} = S <- Sessions]).
+    #{N => since(S, maps:get(N, Seen, undefined), Now) || #{id := N} = S <- Sessions}.
 
 since(#{turns := T, state := ~"idle"}, {T, Since}, _Now) -> {T, Since};
 since(#{turns := T}, _, Now) -> {T, Now}.

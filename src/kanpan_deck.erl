@@ -119,9 +119,12 @@ record(Event) ->
 
 -spec charters() -> #{pos_integer() => kanpan_state:charter()}.
 charters() ->
-    case gen_server:call(?MODULE, charters) of
-        #{} = Cs -> Cs
-    end.
+    call(charters).
+
+-doc "What the deck answers: it is this module's own process, so its replies are what the specs say.".
+-spec call(term()) -> dynamic().
+call(Request) ->
+    gen_server:call(?MODULE, Request).
 
 reply({ok, #{id := _} = Card}) -> {ok, Card};
 reply({error, Reason}) when is_binary(Reason) -> {error, Reason}.
@@ -243,7 +246,7 @@ handle_call({await, Id, Limit}, From, #{state := S, waiters := Ws} = D) when
             {reply, {error, ~"no such card"}, D}
     end;
 handle_call(snapshot, _From, #{state := S, journal := #{seq := Seq}} = D) ->
-    Recent = lists:sublist(kanpan_state:recent(S), ?RECENT),
+    Recent = take(?RECENT, kanpan_state:recent(S)),
     Charters = [C#{session => N} || N := C <- kanpan_state:charters(S)],
     {reply,
         #{
@@ -287,7 +290,7 @@ handle_cast(_, D) ->
     {noreply, D}.
 
 -spec handle_info(term(), data()) -> {noreply, data()}.
-handle_info({decide, Id}, #{state := S, timers := Ts} = D) ->
+handle_info({decide, Id}, #{state := S, timers := Ts} = D) when is_binary(Id) ->
     D0 = D#{timers := maps:remove(Id, Ts)},
     case kanpan_state:card(Id, S) of
         {ok, #{status := pending}} ->
@@ -313,9 +316,10 @@ handle_info({acted, Id, Delivery, Events}, #{running := Rs} = D) when
         [] ->
             {noreply, D}
     end;
-handle_info({'DOWN', Ref, process, _, Reason}, #{running := Rs} = D) ->
-    case maps:take(Ref, Rs) of
-        {Id, Rs1} ->
+handle_info({'DOWN', Ref, process, _, Reason}, #{running := Rs} = D) when is_reference(Ref) ->
+    case Rs of
+        #{Ref := Id} ->
+            Rs1 = maps:remove(Ref, Rs),
             ?LOG_WARNING(#{msg => ~"act crashed", card => Id, reason => Reason}),
             Event = #{
                 ~"type" => ~"card.delivered", ~"id" => Id, ~"delivery" => ~"failed: the act crashed"
@@ -324,10 +328,10 @@ handle_info({'DOWN', Ref, process, _, Reason}, #{running := Rs} = D) ->
                 {ok, D1} -> {noreply, D1};
                 {error, _} -> {noreply, D#{running := Rs1}}
             end;
-        error ->
+        _ ->
             {noreply, D}
     end;
-handle_info({await_timeout, Id, From}, #{waiters := Ws, state := S} = D) ->
+handle_info({await_timeout, Id, From}, #{waiters := Ws, state := S} = D) when is_binary(Id) ->
     case maps:get(Id, Ws, []) of
         [] ->
             {noreply, D};
@@ -410,8 +414,13 @@ current(Id, #{state := S}) ->
 found({ok, Card}) -> {ok, Card};
 found({error, not_found}) -> {error, ~"no such card"}.
 
-arm(Id, At, #{timers := Ts} = D) ->
-    Ref = erlang:send_after(max(0, At - ms()), self(), {decide, Id}),
+arm(Id, At, #{timers := Ts} = D) when is_integer(At) ->
+    Wait =
+        case At - ms() of
+            W when W > 0 -> W;
+            _ -> 0
+        end,
+    Ref = erlang:send_after(Wait, self(), {decide, Id}),
     D#{timers := Ts#{Id => Ref}}.
 
 cancel(undefined) ->
@@ -446,6 +455,10 @@ wake(Id, #{waiters := Ws, state := S} = D) ->
         error ->
             D
     end.
+
+take(0, _) -> [];
+take(_, []) -> [];
+take(N, [H | T]) -> [H | take(N - 1, T)].
 
 waiting(Id, [], Ws) -> maps:remove(Id, Ws);
 waiting(Id, Froms, Ws) -> Ws#{Id => Froms}.

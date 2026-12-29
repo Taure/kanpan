@@ -10,7 +10,10 @@ opened(Id, Extra) ->
     }.
 
 run(Events) ->
-    lists:foldl(fun kanpan_state:apply/2, kanpan_state:new(), Events).
+    run(Events, kanpan_state:new()).
+
+run([], S) -> S;
+run([E | Rest], S) -> run(Rest, kanpan_state:apply(E, S)).
 
 flow_test() ->
     S = run([

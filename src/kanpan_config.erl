@@ -132,16 +132,24 @@ allowed(Dir) ->
 -doc "The path with every link followed and every `.` and `..` applied, or `error` after 40 links.".
 -spec real(binary()) -> {ok, binary()} | error.
 real(<<$/, _/binary>> = Path) ->
-    walk(filename:split(Path), [], 0);
+    walk(parts(Path), [], 0);
 real(_) ->
     error.
 
+parts(Path) ->
+    [P || P <- filename:split(Path), is_binary(P)].
+
+-spec joined([binary()]) -> binary().
+joined([]) -> <<>>;
+joined([P | Rest]) -> <<(joined(Rest))/binary, "/", P/binary>>.
+
+-spec walk([binary()], [binary()], non_neg_integer()) -> {ok, binary()} | error.
 walk(_, _, 40) ->
     error;
 walk([], [], _) ->
     {ok, ~"/"};
 walk([], Acc, _) ->
-    {ok, iolist_to_binary(filename:join([~"/" | lists:reverse(Acc)]))};
+    {ok, joined(Acc)};
 walk([~"/" | Rest], _, N) ->
     walk(Rest, [], N);
 walk([~"." | Rest], Acc, N) ->
@@ -151,13 +159,13 @@ walk([~".." | Rest], [], N) ->
 walk([~".." | Rest], [_ | Acc], N) ->
     walk(Rest, Acc, N);
 walk([Part | Rest], Acc, N) ->
-    Here = iolist_to_binary(filename:join([~"/" | lists:reverse([Part | Acc])])),
+    Here = joined([Part | Acc]),
     case file:read_link_all(Here) of
         {ok, Target} ->
             T = iolist_to_binary(Target),
             case T of
-                <<$/, _/binary>> -> walk(filename:split(T) ++ Rest, [], N + 1);
-                _ -> walk(filename:split(T) ++ Rest, Acc, N + 1)
+                <<$/, _/binary>> -> walk(parts(T) ++ Rest, [], N + 1);
+                _ -> walk(parts(T) ++ Rest, Acc, N + 1)
             end;
         {error, _} ->
             walk(Rest, [Part | Acc], N)
@@ -169,10 +177,11 @@ home() ->
         _ -> "/"
     end.
 
+-doc "The port agents reach the deck on. It must be the port of Nova's listener.".
 -spec port() -> inet:port_number().
 port() ->
-    case application:get_env(nova, cowboy_configuration) of
-        {ok, #{port := P}} when is_integer(P), P > 0, P < 65536 -> P;
+    case application:get_env(kanpan, port) of
+        {ok, P} when is_integer(P), P > 0, P < 65536 -> P;
         _ -> 4070
     end.
 
