@@ -10,6 +10,7 @@ routes(_Environment) ->
             security => false,
             routes => [
                 {"/", "static/index.html"},
+                {"/favicon.ico", "static/favicon.ico"},
                 {"/assets/[...]", "static/assets"}
             ]
         },

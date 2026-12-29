@@ -140,7 +140,9 @@ guards(_Config) ->
     ),
     {413, _} = post(agent, "/api/cards", #{title => binary:copy(~"x", 70000)}),
     {400, _} = request(post, "/api/cards", [auth(agent)], {"application/json", "[1]"}),
-    {200, _} = get(operator, "/api/state").
+    {200, _} = get(operator, "/api/state"),
+    {200, _} = request(get, "/favicon.ico", [], none),
+    {200, _} = request(get, "/", [], none).
 
 agent_cannot_pick(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{title => ~"Mine", options => [~"Yes"]}),
