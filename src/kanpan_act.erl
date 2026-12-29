@@ -128,6 +128,7 @@ start(#{
 -spec preamble(pos_integer(), binary(), binary()) -> binary().
 preamble(N, Purpose, Text) ->
     Id = integer_to_binary(N),
+    K = [kanpan_config:cli_env(), ~"kanpan"],
     iolist_to_binary([
         ~"You are shikisha session ",
         Id,
@@ -135,14 +136,16 @@ preamble(N, Purpose, Text) ->
         Purpose,
         ~"\n\nWhen you need a decision from the operator, ask and wait for the answer:\n",
         [
-            ~"  kanpan ask --from ",
+            ~"  ",
+            K,
+            ~" ask --from ",
             Id,
             ~" --option \"First\" --option \"Second\" --wait 3600 \"The question\"\n"
         ],
         ~"Do not guess on anything that is hard to undo. When the purpose is met, or cannot be, say so and run:\n",
-        [~"  kanpan done --session ", Id, ~" --reason \"one line on the outcome\"\n"],
+        [~"  ", K, ~" done --session ", Id, ~" --reason \"one line on the outcome\"\n"],
         ~"so that the operator can retire this session. To hand part of the work to a new agent, ",
-        [~"propose it with `kanpan spawn --from ", Id, ~"`; the operator decides.\n\nTask:\n\n"],
+        [~"propose it with `", K, ~" spawn --from ", Id, ~"`; the operator decides.\n\nTask:\n\n"],
         Text
     ]).
 

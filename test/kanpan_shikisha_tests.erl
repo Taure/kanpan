@@ -45,7 +45,7 @@ run_test_() ->
     {setup,
         fun() ->
             Fake = filename:join(
-                "/tmp", "kanpan_fake_" ++ integer_to_list(erlang:unique_integer([positive]))
+                "/tmp", "kanpan_fake_" ++ integer_to_list(erlang:system_time(nanosecond))
             ),
             ok = file:write_file(
                 Fake,

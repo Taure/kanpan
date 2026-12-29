@@ -165,8 +165,13 @@ retire_now(Session) ->
 -spec propose_retire(pos_integer(), binary(), binary()) ->
     {ok, kanpan_card:card()} | {error, binary()}.
 propose_retire(Session, From, Reason) ->
-    Body = iolist_to_binary([~"Agent ", From, ~" says: ", kanpan_card:clip(Reason, 2000)]),
-    retire_card(Session, <<"done:", (integer_to_binary(Session))/binary>>, Body, From).
+    case lists:member(Session, [N || #{id := N} <- maps:get(sessions, snapshot())]) of
+        true ->
+            Body = iolist_to_binary([~"Agent ", From, ~" says: ", kanpan_card:clip(Reason, 2000)]),
+            retire_card(Session, <<"done:", (integer_to_binary(Session))/binary>>, Body, From);
+        false ->
+            {error, ~"no such session in this fleet"}
+    end.
 
 -doc "Record what a session is for. The reaper asks about it after its idle limit.".
 -spec charter(pos_integer(), dynamic()) -> ok | {error, binary()}.

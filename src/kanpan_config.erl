@@ -8,7 +8,7 @@ retire. An agent's can ask, read its own cards and propose a spawn or a
 retirement, which the operator then decides. An agent never picks a card.
 """.
 
--export([dir/0, token/1, check/2, roots/0, allowed/1, port/0, idle/0]).
+-export([dir/0, token/1, check/2, roots/0, allowed/1, port/0, idle/0, cli_env/0]).
 
 -export_type([role/0]).
 
@@ -101,3 +101,21 @@ idle() ->
         {ok, S} when is_integer(S), S >= 1 -> S;
         _ -> 14400
     end.
+
+-doc """
+What a `kanpan` command needs in front of it to reach this deck: nothing for
+the default port and directory, `KANPAN_URL=… KANPAN_DIR=… ` otherwise.
+""".
+-spec cli_env() -> binary().
+cli_env() ->
+    Url =
+        case port() of
+            4070 -> [];
+            P -> [~"KANPAN_URL=http://127.0.0.1:", integer_to_binary(P), ~" "]
+        end,
+    Dir =
+        case dir() =:= path(filename:basedir(user_data, "kanpan")) of
+            true -> [];
+            false -> [~"KANPAN_DIR=", dir(), ~" "]
+        end,
+    iolist_to_binary([Url, Dir]).
