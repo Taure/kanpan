@@ -94,11 +94,13 @@ apply(#{~"type" := ~"agent.retired", ~"session" := N}, #{charters := Cs} = S) wh
 apply(_, S) ->
     S.
 
-parent(P) ->
-    case kanpan_card:key(P) of
-        {ok, B} when is_binary(B), byte_size(B) =< 64 -> B;
-        _ -> ~"operator"
-    end.
+parent(P) when is_binary(P), byte_size(P) > 0, byte_size(P) =< 80 ->
+    case binary:match(P, [~"\n", ~"\r", ~"\t"]) of
+        nomatch -> P;
+        _ -> ~"unknown"
+    end;
+parent(_) ->
+    ~"unknown".
 
 idle(N) when is_integer(N), N >= 60, N =< ?IDLE_MAX -> N;
 idle(_) -> 14400.

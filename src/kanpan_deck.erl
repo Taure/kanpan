@@ -22,6 +22,7 @@ never reported are run again: delivery is at least once.
 -define(GRACE, 5000).
 -define(RECENT, 30).
 -define(MAX_AWAIT, 55000).
+-define(MAX_OPEN, 20).
 
 -type data() :: #{
     journal := kanpan_journal:journal(),
@@ -40,19 +41,30 @@ start_link() ->
 start_link(Path) ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, Path, []).
 
--doc "A card from an agent: no act but an answer, and a reply to a session if it names one.".
+-doc """
+A card from an agent. It does nothing but wait for an answer, and sends that
+answer to the session named in `reply_to`, which must be the asker's own
+`from`: an agent cannot have the operator's answer delivered to another. An
+agent gives no key: keys are kanpan's, for the cards it opens itself.
+""".
 -spec ask(dynamic()) -> {ok, kanpan_card:card()} | {error, binary()}.
 ask(In) when is_map(In) ->
-    case reply_to(maps:get(~"reply_to", In, null)) of
-        {ok, Act} -> open(maps:without([~"reply_to", ~"act"], In), Act);
+    case reply_to(maps:get(~"reply_to", In, null), maps:get(~"from", In, null)) of
+        {ok, Act} -> open(maps:without([~"reply_to", ~"act", ~"key"], In), Act);
         {error, _} = E -> E
     end;
 ask(_) ->
     {error, ~"a card is a JSON object"}.
 
-reply_to(null) -> {ok, none};
-reply_to(N) when is_integer(N), N > 0 -> {ok, #{do => reply, session => N}};
-reply_to(_) -> {error, ~"reply_to must be a session id"}.
+reply_to(null, _) ->
+    {ok, none};
+reply_to(N, From) when is_integer(N), N > 0, is_binary(From) ->
+    case From =:= integer_to_binary(N) of
+        true -> {ok, #{do => reply, session => N}};
+        false -> {error, ~"reply_to must be the asker's own session, as in from"}
+    end;
+reply_to(_, _) ->
+    {error, ~"reply_to must be a session id, and from that same id"}.
 
 -doc "Open a card that does `Act` once decided. A card with the key of one still waiting is that one.".
 -spec open(dynamic(), kanpan_card:act()) -> {ok, kanpan_card:card()} | {error, binary()}.
@@ -162,16 +174,9 @@ replay([E | Rest], State) -> replay(Rest, kanpan_state:apply(E, State)).
 -spec handle_call(term(), gen_server:from(), data()) ->
     {reply, term(), data()} | {noreply, data()}.
 handle_call({open, In, Act}, _From, #{state := S} = D) ->
-    case kanpan_card:new(In, Act, ms()) of
-        {ok, #{key := Key} = Card} when is_binary(Key) ->
-            case kanpan_state:keyed(Key, S) of
-                {ok, Same} -> {reply, {ok, Same}, D};
-                {error, not_found} -> opened(Card, D)
-            end;
-        {ok, Card} ->
-            opened(Card, D);
-        {error, _} = E ->
-            {reply, E, D}
+    case crowded(In, Act, S) of
+        true -> {reply, {error, ~"too many cards from this agent wait already"}, D};
+        false -> new_card(In, Act, D)
     end;
 handle_call({pick, Id, Choice, Note}, _From, #{state := S, grace := Grace} = D) when
     is_binary(Id)
@@ -341,6 +346,26 @@ handle_info(_, D) ->
 -spec terminate(term(), data()) -> ok.
 terminate(_Reason, #{journal := J}) ->
     kanpan_journal:close(J).
+
+crowded(#{~"from" := From}, Act, S) when is_binary(From), Act =:= none ->
+    length([C || #{from := F} = C <- kanpan_state:open(S), F =:= From]) >= ?MAX_OPEN;
+crowded(#{~"from" := From}, #{do := reply}, S) when is_binary(From) ->
+    length([C || #{from := F} = C <- kanpan_state:open(S), F =:= From]) >= ?MAX_OPEN;
+crowded(_, _, _) ->
+    false.
+
+new_card(In, Act, #{state := S} = D) ->
+    case kanpan_card:new(In, Act, ms()) of
+        {ok, #{key := Key} = Card} when is_binary(Key) ->
+            case kanpan_state:keyed(Key, S) of
+                {ok, Same} -> {reply, {ok, Same}, D};
+                {error, not_found} -> opened(Card, D)
+            end;
+        {ok, Card} ->
+            opened(Card, D);
+        {error, _} = E ->
+            {reply, E, D}
+    end.
 
 opened(#{id := Id} = Card, D) ->
     case append(#{~"type" => ~"card.opened", ~"card" => kanpan_card:fields(Card)}, D) of

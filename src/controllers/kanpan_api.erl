@@ -116,7 +116,7 @@ send(#{bindings := #{~"id" := Sid}} = Req) ->
 -spec charter(cowboy_req:req()) -> tuple().
 charter(#{bindings := #{~"id" := Sid}} = Req) ->
     session(Sid, fun(N) ->
-        with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body)) end)
+        with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body, role(Req))) end)
     end).
 
 operator(Req, Then) ->

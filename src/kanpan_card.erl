@@ -85,7 +85,10 @@ new(_, _, _) ->
 restore(#{~"id" := Id, ~"created" := Created} = In) when
     is_binary(Id), byte_size(Id) > 0, byte_size(Id) =< ?MAX_ID, is_integer(Created)
 ->
-    build(In, Id, Created);
+    case lists:all(fun id_char/1, binary_to_list(Id)) of
+        true -> build(In, Id, Created);
+        false -> {error, ~"a journal card id must be an id"}
+    end;
 restore(_) ->
     {error, ~"a journal card needs id and created"}.
 
@@ -96,7 +99,7 @@ build(In, Id, Created) ->
         {ok, Recommend} ?= recommend(maps:get(~"recommend", In, null), length(Options)),
         {ok, Dissent} ?= dissent(maps:get(~"dissent", In, [])),
         {ok, Risk} ?= risk(maps:get(~"risk", In, ~"normal")),
-        {ok, Body} ?= text(maps:get(~"body", In, ~""), ~"body"),
+        {ok, Body, Cut} ?= body(maps:get(~"body", In, ~"")),
         {ok, From} ?= from(maps:get(~"from", In, null)),
         {ok, Kind} ?= kind(maps:get(~"kind", In, ~"")),
         {ok, Key} ?= key(maps:get(~"key", In, null)),
@@ -109,7 +112,7 @@ build(In, Id, Created) ->
             recommend => Recommend,
             dissent => Dissent,
             from => From,
-            risk => Risk,
+            risk => riskier(Risk, Cut),
             kind => Kind,
             created => Created,
             status => open,
@@ -172,7 +175,7 @@ note(_) -> {error, ~"note must be a string"}.
 -doc "The message the asking agent receives, a `Decision:` line and an optional note.".
 -spec answer(card()) -> binary().
 answer(#{title := Title, choice := Choice, note := Note}) when is_binary(Choice) ->
-    Head = [~"Decision: ", Choice, ~"\n(on: ", Title, ~")"],
+    Head = [~"Decision: ", oneline(Choice), ~"\n(on: ", oneline(Title), ~")"],
     case Note of
         ~"" -> iolist_to_binary(Head);
         _ -> iolist_to_binary([Head, ~"\nNote: ", Note])
@@ -236,8 +239,19 @@ risk(~"normal") -> {ok, normal};
 risk(~"high") -> {ok, high};
 risk(_) -> {error, ~"risk must be normal or high"}.
 
-text(B, _) when is_binary(B) -> {ok, clip(B, ?MAX_TEXT)};
-text(_, Name) -> {error, <<Name/binary, " must be a string">>}.
+body(B) when is_binary(B), byte_size(B) =< ?MAX_TEXT ->
+    {ok, B, false};
+body(B) when is_binary(B) ->
+    Kept = clip(B, ?MAX_TEXT - 64),
+    Marker = iolist_to_binary([
+        ~"\n[", integer_to_binary(byte_size(B) - byte_size(Kept)), ~" bytes not shown]"
+    ]),
+    {ok, <<Kept/binary, Marker/binary>>, true};
+body(_) ->
+    {error, ~"body must be a string"}.
+
+riskier(_, true) -> high;
+riskier(Risk, false) -> Risk.
 
 from(null) ->
     {ok, undefined};

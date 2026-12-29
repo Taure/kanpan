@@ -128,6 +128,7 @@
     const meta = el("div", { class: "meta" },
       el("span", { class: "chip kind" }, c.kind || "ask"),
       c.from ? el("span", { class: "chip" }, "from " + c.from) : null,
+      c.act && c.act.do === "reply" ? el("span", { class: "chip" }, "answer goes to #" + c.act.session) : null,
       c.risk === "high" ? el("span", { class: "chip risk" }, "hold to confirm") : null,
       el("span", {}, ago(c.created)));
     const root = el("article", { class: "card" + (c.risk === "high" ? " high" : ""), "data-id": c.id },
@@ -225,7 +226,7 @@
   async function pick(c, choice) {
     const note = $("note") ? $("note").value : "";
     try {
-      await api("POST", "/api/cards/" + c.id + "/pick", { choice, note });
+      await api("POST", "/api/cards/" + encodeURIComponent(c.id) + "/pick", { choice, note });
       state.noteOpen = false;
       await refresh();
     } catch (e) { toast(e.message); }
@@ -233,7 +234,7 @@
 
   async function act(c, action) {
     try {
-      await api("POST", "/api/cards/" + c.id + "/" + action, {});
+      await api("POST", "/api/cards/" + encodeURIComponent(c.id) + "/" + encodeURIComponent(action), {});
       if (action === "undo") toast("Undone");
       await refresh();
     } catch (e) { toast(e.message); }
