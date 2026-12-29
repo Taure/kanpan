@@ -6,9 +6,14 @@ the two tokens in it, and the directories a spawned session may run in.
 There are two tokens. The operator's opens the deck and can pick, spawn and
 retire. An agent's can ask, read its own cards and propose a spawn or a
 retirement, which the operator then decides. An agent never picks a card.
+
+Agents run as the operator's user, so nothing on disk is out of their
+reach: the operator token is kept only as a hash, and a sandbox that keeps
+agents out of this directory and the shikisha socket is what makes the
+split hold (docs/adr/0002).
 """.
 
--export([dir/0, token/1, check/2, roots/0, allowed/1, port/0, idle/0, cli_env/0]).
+-export([dir/0, token/1, mint/0, check/2, roots/0, allowed/1, real/1, port/0, idle/0, cli_env/0]).
 
 -export_type([role/0]).
 
@@ -26,31 +31,67 @@ path(P) ->
         B when is_binary(B) -> B
     end.
 
--doc "The role's token, made on first use: 32 random bytes, base64url, in a 0600 file.".
--spec token(role()) -> binary().
-token(Role) ->
-    Path = filename:join(dir(), <<(atom_to_binary(Role))/binary, ".token">>),
+-doc """
+The agent token, made on first use: 32 random bytes, base64url, in a 0600
+file that the `kanpan` command of an agent reads.
+""".
+-spec token(agent) -> binary().
+token(agent) ->
+    Path = filename:join(dir(), ~"agent.token"),
     case file:read_file(Path) of
-        {ok, <<Token:43/binary, _/binary>>} ->
-            Token;
-        _ ->
-            ok = filelib:ensure_path(dir()),
-            ok = file:change_mode(dir(), 8#700),
-            Token = base64:encode(crypto:strong_rand_bytes(32), #{mode => urlsafe, padding => false}),
-            ok = file:write_file(Path, Token),
-            ok = file:change_mode(Path, 8#600),
-            Token
+        {ok, <<Token:43/binary, _/binary>>} -> Token;
+        _ -> write(Path, fresh())
+    end.
+
+-doc """
+A new operator token, replacing the old one. Only its SHA-256 is kept on
+disk, so reading kanpan's directory does not give it; it reaches the
+operator once, in the link `kanpan link` prints. A new link logs out the
+browser that held the old one, so a link nobody asked for shows.
+""".
+-spec mint() -> binary().
+mint() ->
+    Token = fresh(),
+    _ = write(
+        filename:join(dir(), ~"operator.sha256"), binary:encode_hex(crypto:hash(sha256, Token))
+    ),
+    Token.
+
+fresh() ->
+    base64:encode(crypto:strong_rand_bytes(32), #{mode => urlsafe, padding => false}).
+
+write(Path, Content) ->
+    ok = filelib:ensure_path(dir()),
+    ok = file:change_mode(dir(), 8#700),
+    Tmp = <<Path/binary, ".tmp">>,
+    ok = file:write_file(Tmp, Content),
+    ok = file:change_mode(Tmp, 8#600),
+    ok = file:rename(Tmp, Path),
+    Content.
+
+operator_hash() ->
+    case file:read_file(filename:join(dir(), ~"operator.sha256")) of
+        {ok, <<Hex:64/binary, _/binary>>} -> Hex;
+        _ -> undefined
     end.
 
 -doc "The role a presented token has, compared in constant time.".
 -spec check(binary(), [role()]) -> {ok, role()} | error.
 check(Presented, Roles) when is_binary(Presented), byte_size(Presented) =:= 43 ->
-    case [R || R <- Roles, crypto:hash_equals(token(R), Presented)] of
+    case [R || R <- Roles, matches(R, Presented)] of
         [Role | _] -> {ok, Role};
         [] -> error
     end;
 check(_, _) ->
     error.
+
+matches(agent, Presented) ->
+    crypto:hash_equals(token(agent), Presented);
+matches(operator, Presented) ->
+    case operator_hash() of
+        undefined -> false;
+        Hex -> crypto:hash_equals(Hex, binary:encode_hex(crypto:hash(sha256, Presented)))
+    end.
 
 -doc "The directories a spawned session may run in or under.".
 -spec roots() -> [binary()].
@@ -60,26 +101,67 @@ roots() ->
         _ -> [iolist_to_binary(filename:join(home(), "ai"))]
     end.
 
--doc "Whether `Dir` is a directory at or under one of the roots, read lexically and then on disk.".
--spec allowed(binary()) -> boolean().
+-doc """
+The real path of `Dir` when it is a directory at or under one of the roots.
+Every symbolic link on the way is followed before `..` is applied, as the
+kernel does, so a link cannot lead out of a root; the path returned is the
+one to open the session in.
+""".
+-spec allowed(binary()) -> {ok, binary()} | error.
 allowed(Dir) ->
-    Norm = normal(Dir),
-    Under = fun(Root) ->
-        R = normal(Root),
-        Norm =:= R orelse
-            binary:longest_common_prefix([Norm, <<R/binary, "/">>]) =:= byte_size(R) + 1
-    end,
-    lists:any(Under, roots()) andalso filelib:is_dir(Norm).
+    case real(Dir) of
+        {ok, Real} ->
+            Under = fun(Root) ->
+                case real(Root) of
+                    {ok, R} ->
+                        Real =:= R orelse
+                            binary:longest_common_prefix([Real, <<R/binary, "/">>]) =:=
+                                byte_size(R) + 1;
+                    error ->
+                        false
+                end
+            end,
+            case lists:any(Under, roots()) andalso filelib:is_dir(Real) of
+                true -> {ok, Real};
+                false -> error
+            end;
+        error ->
+            error
+    end.
 
-normal(Path) ->
-    Parts = filename:split(Path),
-    iolist_to_binary(filename:join(resolve(Parts, []))).
+-doc "The path with every link followed and every `.` and `..` applied, or `error` after 40 links.".
+-spec real(binary()) -> {ok, binary()} | error.
+real(<<$/, _/binary>> = Path) ->
+    walk(filename:split(Path), [], 0);
+real(_) ->
+    error.
 
-resolve([], Acc) -> lists:reverse(Acc);
-resolve([~"." | Rest], Acc) -> resolve(Rest, Acc);
-resolve([~".." | Rest], [_Root]) -> resolve(Rest, [~"/"]);
-resolve([~".." | Rest], [_ | Acc]) -> resolve(Rest, Acc);
-resolve([P | Rest], Acc) -> resolve(Rest, [P | Acc]).
+walk(_, _, 40) ->
+    error;
+walk([], [], _) ->
+    {ok, ~"/"};
+walk([], Acc, _) ->
+    {ok, iolist_to_binary(filename:join([~"/" | lists:reverse(Acc)]))};
+walk([~"/" | Rest], _, N) ->
+    walk(Rest, [], N);
+walk([~"." | Rest], Acc, N) ->
+    walk(Rest, Acc, N);
+walk([~".." | Rest], [], N) ->
+    walk(Rest, [], N);
+walk([~".." | Rest], [_ | Acc], N) ->
+    walk(Rest, Acc, N);
+walk([Part | Rest], Acc, N) ->
+    Here = iolist_to_binary(filename:join([~"/" | lists:reverse([Part | Acc])])),
+    case file:read_link_all(Here) of
+        {ok, Target} ->
+            T = iolist_to_binary(Target),
+            case T of
+                <<$/, _/binary>> -> walk(filename:split(T) ++ Rest, [], N + 1);
+                _ -> walk(filename:split(T) ++ Rest, Acc, N + 1)
+            end;
+        {error, _} ->
+            walk(Rest, [Part | Acc], N)
+    end.
 
 home() ->
     case os:getenv("HOME") of

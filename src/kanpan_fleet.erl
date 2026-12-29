@@ -23,7 +23,7 @@ after a restart every session counts as active from then.
     send/2,
     retire_now/1,
     propose_retire/3,
-    charter/2
+    charter/3
 ]).
 -export([tick/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
@@ -94,51 +94,65 @@ spawn_now(Json) ->
 -spec propose_spawn(dynamic(), binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
 propose_spawn(Json, From) ->
     case spec(Json, From) of
-        {ok,
-            #{
-                do := spawn,
-                spec := #{title := Title, purpose := Purpose, agent := Agent, dir := Dir}
-            } = Act} ->
-            Body = iolist_to_binary([
-                ~"Purpose: ",
-                Purpose,
-                ~"\n\nAgent: ",
-                Agent,
-                ~"\nIn: ",
-                Dir,
-                ~"\n\nTask:\n",
-                task(Json)
-            ]),
-            kanpan_deck:open(
-                #{
-                    ~"title" => <<"Agent ", From/binary, " wants to spawn: ", Title/binary>>,
-                    ~"body" => Body,
-                    ~"options" => kanpan_act:options(spawn),
-                    ~"kind" => ~"spawn",
-                    ~"from" => From,
-                    ~"risk" => ~"high"
-                },
-                Act
-            );
+        {ok, #{do := spawn, spec := #{title := Title} = Spec} = Act} ->
+            Body = spawn_body(Spec),
+            case byte_size(Body) =< 4000 of
+                true ->
+                    kanpan_deck:open(
+                        #{
+                            ~"title" =>
+                                <<"Agent ", From/binary, " wants to spawn: ", Title/binary>>,
+                            ~"body" => Body,
+                            ~"options" => kanpan_act:options(spawn),
+                            ~"kind" => ~"spawn",
+                            ~"from" => From,
+                            ~"risk" => ~"high"
+                        },
+                        Act
+                    );
+                false ->
+                    {error,
+                        ~"the proposal is too long to show the operator whole; shorten the task"}
+            end;
         {ok, _} ->
             {error, ~"not a spawn"};
         {error, _} = E ->
             E
     end.
 
+spawn_body(#{purpose := Purpose, agent := Agent, model := Model, dir := Dir, text := Text}) ->
+    M =
+        case Model of
+            undefined -> ~"its default model";
+            _ -> Model
+        end,
+    iolist_to_binary([
+        ~"Purpose: ",
+        Purpose,
+        ~"\n\nAgent: ",
+        Agent,
+        ~" on ",
+        M,
+        ~"\nIn: ",
+        Dir,
+        ~"\n\nTask:\n",
+        Text
+    ]).
+
 spec(Json, Parent) ->
     case kanpan_card:act(#{~"do" => ~"spawn", ~"spec" => with_parent(Json, Parent)}) of
-        {ok, #{do := spawn, spec := #{dir := Dir}}} = Ok ->
+        {ok, #{do := spawn, spec := #{dir := Dir} = Spec}} ->
             case kanpan_config:allowed(Dir) of
-                true -> Ok;
-                false -> {error, ~"dir is not a directory under a root kanpan may spawn in"}
+                {ok, Real} when byte_size(Real) =< 512 ->
+                    {ok, #{do => spawn, spec => Spec#{dir := Real}}};
+                {ok, _} ->
+                    {error, ~"dir is too long to show the operator"};
+                error ->
+                    {error, ~"dir is not a directory under a root kanpan may spawn in"}
             end;
         Other ->
             Other
     end.
-
-task(#{~"text" := T}) when is_binary(T) -> kanpan_card:clip(T, 2000);
-task(_) -> ~"".
 
 with_parent(#{} = Json, Parent) -> Json#{~"parent" => Parent};
 with_parent(Json, _) -> Json.
@@ -173,21 +187,45 @@ propose_retire(Session, From, Reason) ->
             {error, ~"no such session in this fleet"}
     end.
 
--doc "Record what a session is for. The reaper asks about it after its idle limit.".
--spec charter(pos_integer(), dynamic()) -> ok | {error, binary()}.
-charter(Session, #{~"purpose" := P} = Json) when is_binary(P), P =/= <<>> ->
-    Event0 = #{~"type" => ~"agent.chartered", ~"session" => Session, ~"purpose" => P},
-    Event =
-        case Json of
-            #{~"idle" := I} when is_integer(I), I >= 60 -> Event0#{~"idle" => I};
-            _ -> Event0
-        end,
-    case kanpan_deck:record(Event) of
-        ok -> ok;
-        {error, _} -> {error, ~"could not record the charter"}
+-doc """
+Record what a session is for. The reaper asks about it after its idle limit.
+The operator can set it at any time; an agent only for a session that has
+none yet, and its charter says an agent wrote it.
+""".
+-spec charter(pos_integer(), dynamic(), kanpan_config:role()) -> ok | {error, binary()}.
+charter(Session, #{~"purpose" := P} = Json, Role) when is_binary(P), P =/= <<>> ->
+    case Role =:= operator orelse not is_map_key(Session, kanpan_deck:charters()) of
+        true ->
+            Event0 = #{
+                ~"type" => ~"agent.chartered",
+                ~"session" => Session,
+                ~"purpose" => kanpan_card:clip(P, 1000),
+                ~"parent" => parent(Role, Json)
+            },
+            Event =
+                case Json of
+                    #{~"idle" := I} when is_integer(I), I >= 60 -> Event0#{~"idle" => I};
+                    _ -> Event0
+                end,
+            case kanpan_deck:record(Event) of
+                ok -> ok;
+                {error, _} -> {error, ~"could not record the charter"}
+            end;
+        false ->
+            {error, ~"this session has a charter; only the operator changes it"}
     end;
-charter(_, _) ->
+charter(_, _, _) ->
     {error, ~"purpose is required"}.
+
+parent(operator, _) ->
+    ~"operator";
+parent(agent, #{~"from" := F}) when is_binary(F) ->
+    case kanpan_card:key(F) of
+        {ok, B} when is_binary(B), byte_size(B) =< 60 -> <<"agent ", B/binary>>;
+        _ -> ~"an agent"
+    end;
+parent(agent, _) ->
+    ~"an agent".
 
 -spec init([]) -> {ok, data()}.
 init([]) ->

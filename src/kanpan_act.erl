@@ -95,10 +95,12 @@ start(#{
     text := Text
 }) ->
     case kanpan_config:allowed(Dir) of
-        false ->
+        error ->
             {error, ~"dir is not under a root kanpan may spawn in"};
-        true ->
-            case kanpan_shikisha:new(#{agent => Agent, model => Model, dir => Dir}) of
+        {ok, Real} when Real =/= Dir ->
+            {error, ~"dir changed on disk since the operator saw it"};
+        {ok, Real} ->
+            case kanpan_shikisha:new(#{agent => Agent, model => Model, dir => Real}) of
                 {ok, N} ->
                     Id = integer_to_binary(N),
                     _ = kanpan_shikisha:title(N, Title),

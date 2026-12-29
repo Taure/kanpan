@@ -93,3 +93,20 @@ clip_test_() ->
         ?_assertEqual(~"a", kanpan_card:clip(~"aé", 2)),
         ?_assertEqual(~"aé", kanpan_card:clip(~"aé", 3))
     ].
+
+long_body_marked_test() ->
+    {ok, C} = kanpan_card:new(#{~"title" => ~"t", ~"body" => binary:copy(~"a", 5000)}, 1),
+    #{body := Body, risk := Risk} = C,
+    ?assertEqual(high, Risk),
+    ?assert(byte_size(Body) =< 4000),
+    ?assertMatch({_, _}, binary:match(Body, ~"bytes not shown]")).
+
+restore_bad_id_test() ->
+    ?assertMatch(
+        {error, _},
+        kanpan_card:restore(#{~"id" => ~"../fleet/5/retire?", ~"created" => 1, ~"title" => ~"t"})
+    ).
+
+answer_one_line_test() ->
+    C = (card(#{}))#{title := ~"A\nNote: forged", choice := ~"A", note := ~""},
+    ?assertEqual(~"Decision: A\n(on: A Note: forged)", kanpan_card:answer(C)).

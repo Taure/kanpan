@@ -5,8 +5,9 @@ the answer, propose a spawn, say it is done. It speaks HTTP to the running
 deck at `KANPAN_URL` (default `http://127.0.0.1:4070`) with the agent token
 from kanpan's directory (`KANPAN_DIR`, default the user data dir).
 
-`kanpan link` prints the operator's link, with the operator token in the
-URL fragment, which a browser never sends to the server.
+`kanpan link` makes a new operator token and prints the operator's link,
+with the token in the URL fragment, which a browser never sends to the
+server. The old link stops working.
 
 Exit status: 0 on an answer or success, 2 when the card was dismissed or
 withdrawn, 3 when a wait ran out, 1 on any error.
@@ -185,7 +186,8 @@ run(fleet) ->
             fail(E)
     end;
 run(link) ->
-    say([url(), ~"/#t=", token(operator), $\n]),
+    _ = dir(),
+    say([url(), ~"/#t=", kanpan_config:mint(), $\n]),
     0.
 
 line(#{~"id" := Id, ~"state" := State, ~"title" := Title} = S) ->
@@ -274,12 +276,15 @@ url() ->
         _ -> ~"http://127.0.0.1:4070"
     end.
 
-token(Role) ->
+token(agent) ->
+    _ = dir(),
+    kanpan_config:token(agent).
+
+dir() ->
     case os:getenv("KANPAN_DIR") of
         D when is_list(D), D =/= [] -> application:set_env(kanpan, dir, D);
         _ -> ok
-    end,
-    kanpan_config:token(Role).
+    end.
 
 say(IoData) ->
     io:put_chars(IoData).

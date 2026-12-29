@@ -84,11 +84,13 @@ charters_test() ->
             ~"type" => ~"agent.chartered",
             ~"session" => 5,
             ~"purpose" => ~"x",
-            ~"parent" => ~"a b",
+            ~"parent" => ~"a\nb",
             ~"idle" => 1
         }
     ]),
-    ?assertMatch({ok, #{parent := ~"operator", idle := 14400}}, kanpan_state:charter(5, S2)).
+    ?assertMatch({ok, #{parent := ~"unknown", idle := 14400}}, kanpan_state:charter(5, S2)),
+    S3 = run([#{~"type" => ~"agent.chartered", ~"session" => 5, ~"purpose" => ~"x"}]),
+    ?assertMatch({ok, #{parent := ~"operator"}}, kanpan_state:charter(5, S3)).
 
 trim_test() ->
     Events = lists:append([

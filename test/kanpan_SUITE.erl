@@ -70,6 +70,7 @@ init_per_testcase(_Case, Config) ->
     ],
     [[application:set_env(App, K, V) || {K, V} <- Kvs] || {App, Kvs} <- Env],
     {ok, _} = application:ensure_all_started(kanpan),
+    persistent_term:put(kanpan_ct_operator, kanpan_config:mint()),
     [{base, Base}, {fake, Fake}, {root, Root} | Config].
 
 end_per_testcase(_Case, _Config) ->
@@ -108,7 +109,7 @@ ask_pick_await(_Config) ->
 
 undo(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{
-        title => ~"Undo me", options => [~"A"], reply_to => 57
+        title => ~"Undo me", options => [~"A"], reply_to => 57, from => ~"57"
     }),
     {200, #{~"status" := ~"pending"}} = post(operator, card(Id, "pick"), #{choice => ~"A"}),
     {200, #{~"status" := ~"open", ~"choice" := null}} = post(operator, card(Id, "undo"), #{}),
@@ -211,7 +212,11 @@ spawn(Config) ->
         operator, "/api/state"
     ),
     {400, _} = post(operator, "/api/fleet/spawn", Spec#{dir => ~"/etc"}),
-    {202, _} = post(operator, "/api/fleet/spawn", maps:remove(from, Spec)),
+    {400, _} = post(agent, "/api/fleet/spawn", Spec#{text => binary:copy(~"x", 3900)}),
+    ok = file:make_symlink(binary_to_list(Repo), binary_to_list(<<Root/binary, "/alias">>)),
+    {202, _} = post(operator, "/api/fleet/spawn", (maps:remove(from, Spec))#{
+        dir => <<Root/binary, "/alias">>
+    }),
     wait_until(fun() -> log() end, fun(L) -> length(binary:matches(L, ~"new --agent")) =:= 2 end).
 
 reaper(_Config) ->
@@ -235,7 +240,7 @@ restart(_Config) ->
         title => ~"Survive", options => [~"A", ~"B"]
     }),
     {201, #{~"id" := Id2}} = post(agent, "/api/cards", #{
-        title => ~"Mid-grace", options => [~"A"], reply_to => 5
+        title => ~"Mid-grace", options => [~"A"], reply_to => 5, from => ~"5"
     }),
     application:set_env(kanpan, grace, 2000),
     ok = application:stop(kanpan),
@@ -255,8 +260,20 @@ restart(_Config) ->
 card(Id, Action) ->
     "/api/cards/" ++ binary_to_list(Id) ++ "/" ++ Action.
 
-auth(Role) ->
-    {"authorization", "Bearer " ++ binary_to_list(kanpan_config:token(Role))}.
+auth(operator) ->
+    {"authorization", "Bearer " ++ binary_to_list(operator_token())};
+auth(agent) ->
+    {"authorization", "Bearer " ++ binary_to_list(kanpan_config:token(agent))}.
+
+operator_token() ->
+    case persistent_term:get(kanpan_ct_operator, undefined) of
+        undefined ->
+            T = kanpan_config:mint(),
+            persistent_term:put(kanpan_ct_operator, T),
+            T;
+        T ->
+            T
+    end.
 
 get(Role, Path) ->
     request(get, Path, [auth(Role)], none).
