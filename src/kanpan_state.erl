@@ -9,7 +9,7 @@ nothing. Closed cards beyond the newest `?KEEP` are dropped from the state;
 the journal still has them.
 """.
 
--export([new/0, apply/2, card/2, open/1, recent/1, pending/1, undelivered/1]).
+-export([new/0, apply/2, card/2, open/1, recent/1, pending/1, undelivered/1, interrupted/1]).
 -export([keyed/2, charter/2, charters/1]).
 
 -export_type([state/0, event/0, charter/0]).
@@ -38,6 +38,8 @@ when the operator said to keep it.
 -define(IDLE_MAX, 2592000).
 
 -define(KEEP, 200).
+
+-define(RUNNING, ~"running").
 
 -spec new() -> state().
 new() ->
@@ -68,6 +70,11 @@ apply(#{~"type" := ~"card.later", ~"id" := Id}, #{cards := Cards, queue := Queue
     end;
 apply(#{~"type" := ~"card.delivered", ~"id" := Id, ~"delivery" := D}, S) when is_binary(D) ->
     move(Id, [decided], S, fun(Card) -> Card#{delivery := kanpan_card:clip(D, 300)} end);
+apply(#{~"type" := ~"card.started", ~"id" := Id}, S) ->
+    move(Id, [decided], S, fun
+        (#{delivery := undefined} = Card) -> Card#{delivery := ?RUNNING};
+        (Card) -> Card
+    end);
 apply(#{~"type" := ~"card.withdrawn", ~"id" := Id}, S) ->
     close(Id, [open, pending], withdrawn, S);
 apply(
@@ -177,6 +184,11 @@ pending(#{cards := Cards}) ->
 -spec undelivered(state()) -> [kanpan_card:card()].
 undelivered(#{cards := Cards}) ->
     [C || _ := #{status := decided, delivery := undefined} = C <- Cards].
+
+-doc "Decided cards whose act started and never reported: kanpan stopped while it ran.".
+-spec interrupted(state()) -> [kanpan_card:card()].
+interrupted(#{cards := Cards}) ->
+    [C || _ := #{status := decided, delivery := ?RUNNING} = C <- Cards].
 
 -doc "The card still waiting that was opened with `Key`.".
 -spec keyed(binary(), state()) -> {ok, kanpan_card:card()} | {error, not_found}.

@@ -28,8 +28,11 @@ file as `.bad` and the good prefix. Sequence numbers must be consecutive.
 
 ## Consequences
 
-- Delivery is at least once. An act that crashed between doing and
-  reporting runs again; for a spawn that means a second session.
+- An act is journaled as started before it runs. After a restart, an act
+  that started and never reported runs again, except a spawn: that is
+  marked "may have spawned" for the operator to check, so a crash never
+  opens a second session. Replies, permission answers and gate moves may
+  arrive twice.
 - The journal grows without bound and is refused above 256 MB. Compaction
   into a snapshot is the next step before long-lived use.
 - The cluster side, where Postgres is already there, may move to tsuzuki.
