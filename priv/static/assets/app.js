@@ -85,7 +85,45 @@
     state.version = s.version;
     state.data = s;
     render();
+    notify(s.deck.cards);
   }
+
+  // Notifications: a new card while this tab is hidden, if the operator asked for them.
+  const seen = new Set();
+  let primed = false;
+
+  function notifying() {
+    return "Notification" in window && Notification.permission === "granted" && localStorage.getItem("kanpan.notify") === "on";
+  }
+
+  function notify(cards) {
+    const fresh = cards.filter((c) => !seen.has(c.id));
+    cards.forEach((c) => seen.add(c.id));
+    if (!primed) { primed = true; return; }
+    if (!document.hidden || !notifying()) return;
+    fresh.forEach((c) => {
+      const n = new Notification("kanpan", { body: c.title, tag: c.id, requireInteraction: c.risk === "high" });
+      n.onclick = () => { window.focus(); showTab("deck"); n.close(); };
+    });
+  }
+
+  function bell() {
+    const b = $("bell");
+    if (!("Notification" in window) || !window.isSecureContext) return;
+    b.classList.remove("hidden");
+    b.classList.toggle("on", notifying());
+    b.addEventListener("click", async () => {
+      if (notifying()) {
+        localStorage.setItem("kanpan.notify", "off");
+      } else if ((await Notification.requestPermission()) === "granted") {
+        localStorage.setItem("kanpan.notify", "on");
+      } else {
+        toast("The browser blocks notifications for this page");
+      }
+      b.classList.toggle("on", notifying());
+    });
+  }
+  bell();
 
   function render() {
     const { deck, fleet } = state.data;

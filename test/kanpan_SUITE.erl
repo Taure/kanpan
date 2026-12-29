@@ -160,6 +160,8 @@ guards(_Config) ->
     {400, _} = request(post, "/api/cards", [auth(agent)], {"application/json", "[1]"}),
     {200, _} = get(operator, "/api/state"),
     {200, _} = request(get, "/favicon.ico", [], none),
+    {200, #{~"start_url" := ~"/"}} = request(get, "/manifest.json", [], none),
+    {200, _} = request(get, "/assets/icon.svg", [], none),
     {200, _} = request(get, "/", [], none).
 
 headers(_Config) ->
