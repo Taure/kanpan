@@ -25,7 +25,7 @@ opened from `spec`. `retire`: a session is closed or kept.
     none
     | #{do := reply, session := pos_integer()}
     | #{do := allow, session := pos_integer(), request := binary()}
-    | #{do := gate, flow := pos_integer()}
+    | #{do := gate, flow := pos_integer(), round => non_neg_integer()}
     | #{do := spawn, spec := spec()}
     | #{do := retire, session := pos_integer()}.
 
@@ -292,7 +292,13 @@ act(#{~"do" := ~"allow", ~"session" := S, ~"request" := R}) when
         true -> {ok, #{do => allow, session => S, request => R}};
         false -> {error, ~"request must be an id"}
     end;
-act(#{~"do" := ~"gate", ~"flow" := F}) when is_integer(F), F > 0 ->
+act(#{~"do" := ~"gate", ~"flow" := F, ~"round" := R}) when
+    is_integer(F), F > 0, is_integer(R), R >= 0
+->
+    {ok, #{do => gate, flow => F, round => R}};
+act(#{~"do" := ~"gate", ~"flow" := F} = A) when
+    is_integer(F), F > 0, not is_map_key(~"round", A)
+->
     {ok, #{do => gate, flow => F}};
 act(#{~"do" := ~"retire", ~"session" := S}) when is_integer(S), S > 0 ->
     {ok, #{do => retire, session => S}};

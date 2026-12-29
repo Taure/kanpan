@@ -51,17 +51,12 @@ act(#{act := #{do := allow, session := S, request := R}, choice := ~"Allow"}) ->
     done(kanpan_shikisha:allow(S, R), ~"allowed");
 act(#{act := #{do := allow, session := S, request := R}, choice := ~"Deny", note := Note}) ->
     done(kanpan_shikisha:deny(S, R, Note), ~"denied");
-act(#{act := #{do := gate, flow := F}, choice := ~"Approve"}) ->
-    done(kanpan_shikisha:approve(F), ~"approved");
-act(#{act := #{do := gate, flow := F}, choice := ~"Reject", note := Note}) ->
-    done(kanpan_shikisha:reject(F, Note), ~"rejected");
-act(#{act := #{do := gate, flow := F}, choice := ~"Send back", note := Note}) ->
-    Text =
-        case Note of
-            ~"" -> ~"Another round, please: address the review.";
-            _ -> Note
-        end,
-    done(kanpan_shikisha:back(F, Text), ~"sent back");
+act(#{act := #{do := gate, flow := F} = Gate} = Card) ->
+    case at_gate(F, maps:get(round, Gate, any)) of
+        true -> gate(Card);
+        false -> {error, ~"the flow is no longer at the gate this card showed"};
+        {error, _} = E -> E
+    end;
 act(#{act := #{do := spawn, spec := Spec}, choice := ~"Spawn"}) ->
     start(Spec);
 act(#{act := #{do := spawn, spec := #{parent := Parent}}, choice := ~"Refuse", note := Note}) ->
@@ -78,6 +73,33 @@ act(#{act := #{do := retire, session := S}, choice := ~"Keep a week"}) ->
     {ok, ~"kept a week", [kept(S, 7 * ?DAY)]};
 act(_) ->
     {error, ~"nothing to do for that choice"}.
+
+gate(#{act := #{flow := F}, choice := ~"Approve"}) ->
+    done(kanpan_shikisha:approve(F), ~"approved");
+gate(#{act := #{flow := F}, choice := ~"Reject", note := Note}) ->
+    done(kanpan_shikisha:reject(F, Note), ~"rejected");
+gate(#{act := #{flow := F}, choice := ~"Send back", note := Note}) ->
+    Text =
+        case Note of
+            ~"" -> ~"Another round, please: address the review.";
+            _ -> Note
+        end,
+    done(kanpan_shikisha:back(F, Text), ~"sent back");
+gate(_) ->
+    {error, ~"nothing to do for that choice"}.
+
+at_gate(F, Round) ->
+    case kanpan_shikisha:flows() of
+        {ok, Flows} ->
+            [
+                Id
+             || #{id := Id, state := ~"at_gate", round := R} <- Flows,
+                Id =:= F,
+                Round =:= any orelse R =:= Round
+            ] =/= [];
+        {error, _} = E ->
+            E
+    end.
 
 done(ok, Text) -> {ok, Text, []};
 done({error, _} = E, _) -> E.

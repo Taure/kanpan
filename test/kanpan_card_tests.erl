@@ -79,6 +79,17 @@ acts_test_() ->
         ?_assertMatch(
             {error, _}, kanpan_card:act(#{~"do" => ~"allow", ~"session" => 1, ~"request" => ~"a b"})
         ),
+        ?_assertMatch(
+            {ok, #{do := gate, flow := 3, round := 2}},
+            kanpan_card:act(#{~"do" => ~"gate", ~"flow" => 3, ~"round" => 2})
+        ),
+        ?_assertMatch(
+            {ok, #{do := gate, flow := 3, round := 2}},
+            kanpan_card:act(kanpan_card:act_json(#{do => gate, flow => 3, round => 2}))
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_card:act(#{~"do" => ~"gate", ~"flow" => 3, ~"round" => -1})
+        ),
         ?_assertMatch({error, _}, kanpan_card:act(#{~"do" => ~"rm"})),
         ?_assertMatch({ok, none}, kanpan_card:act(null))
     ].

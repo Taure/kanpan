@@ -227,7 +227,15 @@ gate(Config) ->
     ),
     #{~"id" := Id, ~"risk" := ~"high"} = wait_card(fun(#{~"kind" := K}) -> K =:= ~"gate" end),
     {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Approve"}),
-    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end).
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end),
+    {ok, Stale} = kanpan_card:act(#{~"do" => ~"gate", ~"flow" => 20, ~"round" => 2}),
+    {ok, #{id := StaleId} = Card} = kanpan_card:new(#{~"title" => ~"Old gate"}, Stale, 0),
+    ok = kanpan_act:run(self(), Card#{choice := ~"Approve"}),
+    receive
+        {acted, StaleId, ~"failed: the flow is no longer at the gate this card showed", []} -> ok
+    after 5000 -> ct:fail(no_refusal)
+    end,
+    1 = length(binary:matches(log(), ~"flow approve 20")).
 
 spawn(Config) ->
     Root = list_to_binary(?config(root, Config)),
@@ -239,7 +247,14 @@ spawn(Config) ->
         purpose => ~"Fix flaky test in repo",
         from => ~"57"
     },
+    {400, _} = post(agent, "/api/fleet/spawn", Spec),
+    sessions([~"57\tworking\tauto\t3\t0.10\t/x\t-\t-\tlead\tclaude\tm\t-"]),
+    wait_until(fun() -> element(2, get(agent, "/api/fleet")) end, fun(#{~"sessions" := Ss}) ->
+        Ss =/= []
+    end),
     {400, _} = post(agent, "/api/fleet/spawn", maps:remove(from, Spec)),
+    {400, _} = post(agent, "/api/fleet/spawn", Spec#{from => ~"operator"}),
+    {400, _} = post(agent, "/api/fleet/spawn", Spec#{from => ~"58"}),
     {201, #{~"id" := Id, ~"kind" := ~"spawn", ~"from" := ~"57"}} = post(
         agent, "/api/fleet/spawn", Spec
     ),

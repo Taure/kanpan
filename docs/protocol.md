@@ -63,7 +63,7 @@ them does the act:
 |---|---|---|---|
 | GET | `/fleet` | both | `{"sessions", "flows", "error", "at"}`. A session has `id`, `state`, `title`, `agent`, `dir`, `charter` (`purpose`, `parent`, `idle`, `until`) and `idle` seconds. |
 | POST | `/fleet/spawn` | operator | Body: `agent` (claude, vibe, opencode, pi), `model`, `dir` (under the roots), `purpose`, `text`, `title`. Opens a spawn card already picked; 202 `{"card"}`. |
-| POST | `/fleet/spawn` | agent | Same body plus `from`. Opens a spawn card for the operator; 201 with the card. |
+| POST | `/fleet/spawn` | agent | Same body plus `from`, the agent's own live session id. Opens a spawn card for the operator; 201 with the card. |
 | POST | `/fleet/:id/retire` | operator | Closes the session now. |
 | POST | `/fleet/:id/retire` | agent | Body: `from`, `reason`. Opens a retire card. |
 | POST | `/fleet/:id/send` | operator | Body: `text`. Sends it to the session. |

@@ -102,7 +102,9 @@
     if (!primed) { primed = true; return; }
     if (!document.hidden || !notifying()) return;
     fresh.forEach((c) => {
-      const n = new Notification("kanpan", { body: c.title, tag: c.id, requireInteraction: c.risk === "high" });
+      // The title is an agent's words: keep it off the lock screen and out of the OS history.
+      const body = c.risk === "high" ? "A card that needs a hold to confirm waits" : "A card waits";
+      const n = new Notification("kanpan", { body, tag: c.id, requireInteraction: c.risk === "high" });
       n.onclick = () => { window.focus(); showTab("deck"); n.close(); };
     });
   }
