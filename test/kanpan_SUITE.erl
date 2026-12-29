@@ -6,18 +6,32 @@
     ask_pick_await/1,
     undo/1,
     guards/1,
+    headers/1,
     agent_cannot_pick/1,
     permission/1,
     gate/1,
     spawn/1,
     reaper/1,
+    lineage/1,
     restart/1
 ]).
 
 -define(PORT, 4079).
 
 all() ->
-    [ask_pick_await, undo, guards, agent_cannot_pick, permission, gate, spawn, reaper, restart].
+    [
+        ask_pick_await,
+        undo,
+        guards,
+        headers,
+        agent_cannot_pick,
+        permission,
+        gate,
+        spawn,
+        reaper,
+        lineage,
+        restart
+    ].
 
 init_per_suite(Config) ->
     {ok, _} = application:ensure_all_started(inets),
@@ -65,7 +79,9 @@ init_per_testcase(_Case, Config) ->
             {roots, [Root]},
             {grace, 300},
             {poll, 500},
-            {idle, 3600}
+            {idle, 3600},
+            {children, 3},
+            {orphan_grace, 900}
         ]}
     ],
     [[application:set_env(App, K, V) || {K, V} <- Kvs] || {App, Kvs} <- Env],
@@ -143,6 +159,27 @@ guards(_Config) ->
     {200, _} = get(operator, "/api/state"),
     {200, _} = request(get, "/favicon.ico", [], none),
     {200, _} = request(get, "/", [], none).
+
+headers(_Config) ->
+    Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),
+    Names = [K || {K, _} <- Want],
+    [
+        {Path, Want} =
+            {Path, lists:sort([H || {K, _} = H <- raw(Path, Headers), lists:member(K, Names)])}
+     || {Path, Headers} <- [
+            {"/", []},
+            {"/assets/app.js", []},
+            {"/api/state", []},
+            {"/api/state", [auth(operator)]}
+        ]
+    ],
+    ok.
+
+raw(Path, Headers) ->
+    Url = "http://127.0.0.1:" ++ integer_to_list(?PORT) ++ Path,
+    Host = {"host", "127.0.0.1:" ++ integer_to_list(?PORT)},
+    {ok, {_, Got, _}} = httpc:request(get, {Url, [Host | Headers]}, [], []),
+    Got.
 
 agent_cannot_pick(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{title => ~"Mine", options => [~"Yes"]}),
@@ -236,6 +273,39 @@ reaper(_Config) ->
     }),
     {200, _} = post(operator, "/api/fleet/54/retire", #{}),
     wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"close 54") =/= nomatch end).
+
+lineage(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    Spec = #{
+        agent => ~"claude",
+        dir => <<Root/binary, "/repo">>,
+        text => ~"Help",
+        purpose => ~"Help 57"
+    },
+    sessions([~"57\tworking\tauto\t3\t0.10\t/x\t-\t-\tlead\tclaude\tm\t-"]),
+    {201, #{~"id" := Id}} = post(agent, "/api/fleet/spawn", Spec#{from => ~"57"}),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Spawn"}),
+    wait_until(fun log/0, fun(Log) ->
+        binary:match(Log, ~"send 57 Spawned session 99") =/= nomatch
+    end),
+    sessions([
+        ~"57\tworking\tauto\t3\t0.10\t/x\t-\t-\tlead\tclaude\tm\t-",
+        ~"99\tworking\tauto\t1\t0.01\t/x\t-\t-\thelper\tclaude\tm\t-"
+    ]),
+    wait_until(fun() -> element(2, get(agent, "/api/fleet")) end, fun(#{~"sessions" := Ss}) ->
+        length(Ss) =:= 2
+    end),
+    {400, #{~"error" := E1}} = post(agent, "/api/fleet/spawn", Spec#{from => ~"99"}),
+    {_, _} = binary:match(E1, ~"another agent opened"),
+    application:set_env(kanpan, children, 1),
+    {400, #{~"error" := E2}} = post(agent, "/api/fleet/spawn", Spec#{from => ~"57"}),
+    {_, _} = binary:match(E2, ~"as many live sessions"),
+    application:set_env(kanpan, orphan_grace, 0),
+    sessions([~"99\tidle\tauto\t1\t0.01\t/x\t-\t-\thelper\tclaude\tm\t-"]),
+    #{~"recommend" := 1, ~"body" := Body} =
+        wait_card(fun(#{~"kind" := K}) -> K =:= ~"retire" end),
+    {_, _} = binary:match(Body, ~"Its parent, session 57, is gone."),
+    ok.
 
 restart(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{

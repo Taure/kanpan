@@ -8,6 +8,7 @@ routes(_Environment) ->
         #{
             prefix => "",
             security => false,
+            plugins => [{pre_request, kanpan_headers, #{}}],
             routes => [
                 {"/", "static/index.html"},
                 {"/favicon.ico", "static/favicon.ico"},
@@ -17,6 +18,7 @@ routes(_Environment) ->
         #{
             prefix => "/api",
             security => fun kanpan_auth:anyone/1,
+            plugins => [{pre_request, kanpan_headers, #{}}],
             routes => [
                 {"/state", fun kanpan_api:state/1, #{methods => [get]}},
                 {"/wait", fun kanpan_api:wait/1, #{methods => [get]}},
