@@ -38,6 +38,10 @@ model and the real directory, and decides. `--agent` (claude, vibe,
 opencode, pi) and `--model` pick who does it. The directory must be under
 the roots kanpan allows.
 
+A session another agent opened cannot propose spawns, and one agent may
+have three live sessions it opened at a time. When yours finish, have them
+run `kanpan done`.
+
 ## Say you are done
 
     kanpan done --session 57 --reason "PR #12 merged"

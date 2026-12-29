@@ -5,13 +5,17 @@ The fleet as kanpan sees it: the sessions and flows of shikisha, read with
 
 What waits for the operator becomes a card: a session's permission request,
 a flow at its gate, and a session the reaper thinks has outlived its
-purpose. A card whose cause has gone (answered in the console, the session
+purpose or lost its parent. A card whose cause has gone (answered in the console, the session
 closed) is withdrawn. The reaper only ever asks: no session is closed
 without the operator's pick.
 
 A session is idle from the last time kanpan saw its turns change or saw it
 anything but idle. kanpan does not know what happened before it started, so
 after a restart every session counts as active from then.
+
+An agent may propose spawns, within limits: a session another agent opened
+may not, and one agent may have only `kanpan_config:children()` live
+sessions it opened.
 """.
 -behaviour(gen_server).
 
@@ -93,6 +97,12 @@ spawn_now(Json) ->
 -doc "An agent asks to open a session. The operator decides on the card.".
 -spec propose_spawn(dynamic(), binary()) -> {ok, kanpan_card:card()} | {error, binary()}.
 propose_spawn(Json, From) ->
+    case may_spawn(From) of
+        ok -> propose(Json, From);
+        {error, _} = E -> E
+    end.
+
+propose(Json, From) ->
     case spec(Json, From) of
         {ok, #{do := spawn, spec := #{title := Title} = Spec} = Act} ->
             Body = spawn_body(Spec),
@@ -119,6 +129,54 @@ propose_spawn(Json, From) ->
         {error, _} = E ->
             E
     end.
+
+may_spawn(From) ->
+    case session_of(From) of
+        {ok, N} ->
+            Sessions = maps:get(sessions, snapshot()),
+            Parents = [P || #{id := M, charter := #{parent := P}} <- Sessions, M =:= N],
+            Opened = [
+                M
+             || #{id := M, charter := #{parent := P}} <- Sessions,
+                M =/= N,
+                session_of(P) =:= {ok, N}
+            ],
+            case {[P || P <- Parents, opened_by_agent(P, N)], length(Opened)} of
+                {[_ | _], _} ->
+                    {error,
+                        ~"a session another agent opened may not spawn; ask your parent or the operator"};
+                {[], Count} ->
+                    case Count >= kanpan_config:children() of
+                        true ->
+                            {error,
+                                ~"you have opened as many live sessions as you may; retire one first"};
+                        false ->
+                            ok
+                    end
+            end;
+        error ->
+            ok
+    end.
+
+opened_by_agent(Parent, Self) ->
+    case session_of(Parent) of
+        {ok, Self} -> false;
+        {ok, _} -> true;
+        error -> false
+    end.
+
+-doc """
+The session a `from`, or the parent a spawn recorded, names. A charter an
+agent wrote itself names its writer as `agent 57`, which opened nothing.
+""".
+-spec session_of(dynamic()) -> {ok, pos_integer()} | error.
+session_of(Id) when is_binary(Id) ->
+    case string:to_integer(Id) of
+        {N, <<>>} when is_integer(N), N > 0 -> {ok, N};
+        _ -> error
+    end;
+session_of(_) ->
+    error.
 
 spawn_body(#{purpose := Purpose, agent := Agent, model := Model, dir := Dir, text := Text}) ->
     M =
@@ -411,17 +469,30 @@ gate_card(#{
 
 reap(Sessions, Seen, Charters, Now) ->
     Default = kanpan_config:idle() * 1000,
+    Grace = kanpan_config:orphan_grace() * 1000,
+    Live = #{N => true || #{id := N} <- Sessions},
     [
         {
             iolist_to_binary([~"retire:", integer_to_binary(N), ~":", integer_to_binary(Since)]),
-            reap_card(S, Charter, Now - Since)
+            reap_card(S, Charter, Now - Since, Orphan)
         }
      || #{id := N, state := ~"idle", flow := undefined} = S <- Sessions,
         {_, Since} <- [maps:get(N, Seen)],
         Charter <- [maps:get(N, Charters, undefined)],
-        Now - Since > limit(Charter, Default),
+        Orphan <- [orphan(N, Charter, Live)],
+        Now - Since > limit(Charter, Default) orelse
+            (Orphan =/= false andalso Now - Since > Grace),
         not kept(Charter, Now)
     ].
+
+orphan(N, #{parent := P}, Live) ->
+    case session_of(P) of
+        {ok, N} -> false;
+        {ok, M} when not is_map_key(M, Live) -> M;
+        _ -> false
+    end;
+orphan(_, undefined, _) ->
+    false.
 
 limit(undefined, Default) -> Default;
 limit(#{idle := I}, _) -> I * 1000.
@@ -429,7 +500,7 @@ limit(#{idle := I}, _) -> I * 1000.
 kept(#{until := U}, Now) -> U > Now;
 kept(undefined, _) -> false.
 
-reap_card(#{id := N} = S, Charter, IdleMs) ->
+reap_card(#{id := N} = S, Charter, IdleMs, Orphan) ->
     fun() ->
         Why =
             case Charter of
@@ -438,8 +509,14 @@ reap_card(#{id := N} = S, Charter, IdleMs) ->
                 #{purpose := P, parent := Parent} ->
                     iolist_to_binary([~"Purpose: ", P, ~"\nOpened by: ", Parent])
             end,
+        Lost =
+            case Orphan of
+                false -> ~"";
+                M -> [~"\nIts parent, session ", integer_to_binary(M), ~", is gone."]
+            end,
         Body = iolist_to_binary([
             Why,
+            Lost,
             ~"\n\nIdle for ",
             duration(IdleMs),
             ~" (as far as kanpan has seen).",
@@ -448,9 +525,10 @@ reap_card(#{id := N} = S, Charter, IdleMs) ->
         ]),
         {Fields, Act} = retire_fields(N, Body, undefined),
         Rec =
-            case Charter of
-                undefined -> 1;
-                _ -> null
+            case {Charter, Orphan} of
+                {undefined, _} -> 1;
+                {_, false} -> null;
+                _ -> 1
             end,
         {
             Fields#{

@@ -13,7 +13,20 @@ agents out of this directory and the shikisha socket is what makes the
 split hold (docs/adr/0002).
 """.
 
--export([dir/0, token/1, mint/0, check/2, roots/0, allowed/1, real/1, port/0, idle/0, cli_env/0]).
+-export([
+    dir/0,
+    token/1,
+    mint/0,
+    check/2,
+    roots/0,
+    allowed/1,
+    real/1,
+    port/0,
+    idle/0,
+    children/0,
+    orphan_grace/0,
+    cli_env/0
+]).
 
 -export_type([role/0]).
 
@@ -191,6 +204,22 @@ idle() ->
     case application:get_env(kanpan, idle) of
         {ok, S} when is_integer(S), S >= 1 -> S;
         _ -> 14400
+    end.
+
+-doc "How many live sessions one agent may have opened before it may propose no more.".
+-spec children() -> non_neg_integer().
+children() ->
+    case application:get_env(kanpan, children) of
+        {ok, N} when is_integer(N), N >= 0 -> N;
+        _ -> 3
+    end.
+
+-doc "Seconds a session whose parent is gone may sit idle before the reaper asks about it.".
+-spec orphan_grace() -> non_neg_integer().
+orphan_grace() ->
+    case application:get_env(kanpan, orphan_grace) of
+        {ok, S} when is_integer(S), S >= 0 -> S;
+        _ -> 900
     end.
 
 -doc """

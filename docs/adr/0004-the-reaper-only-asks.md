@@ -23,6 +23,11 @@ is not committed.
 - The reaper looks at sessions that are idle and not owned by a flow. One
   idle beyond its limit (the charter's, or four hours) gets a card: Retire,
   Keep a day, Keep a week. It recommends Retire when no purpose is recorded.
+- A session an agent opened whose parent is gone is asked about after
+  fifteen minutes idle (`orphan_grace`), with Retire recommended.
+- Limits on agents that spawn: a session another agent opened may not
+  propose spawns (depth one), and one agent may have three live sessions it
+  opened (`children`). They keep a loop from filling the deck with cards.
 - Nothing is closed without a pick or the operator's own retire.
 
 ## Consequences
@@ -31,5 +36,6 @@ is not committed.
   or a week out.
 - kanpan does not know what happened before it started, so idle time counts
   from kanpan's start.
-- Not yet: budgets, deadlines, a "can spawn" flag, depth limits and a stop
-  switch for all agents. `docs/research/on-the-run.md` has a proposal.
+- Not yet: budgets, deadlines, a "can spawn" flag per charter, a fleet cap
+  beyond shikisha's own, and a stop switch for all agents.
+  `docs/research/on-the-run.md` has a proposal.
