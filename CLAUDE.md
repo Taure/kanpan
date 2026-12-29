@@ -1,0 +1,64 @@
+# kanpan
+
+The operator's deck over a shikisha fleet. A Nova app on 127.0.0.1 with a
+journaled deck of cards, a fleet view read from the `shikisha` commands for
+scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
+
+## Layout
+
+- `kanpan_card`: pure. A card from untrusted JSON, from the journal, as JSON;
+  the act it does once decided (a closed set); the operator's choice; the
+  answer text an agent receives.
+- `kanpan_state`: pure. The deck as a projection of journal events: cards,
+  their queue, closed cards, charters.
+- `kanpan_journal`: the append-only JSON-lines file. Opens, cuts a partial
+  last line, keeps a `.bad` copy of a file with a bad line, appends and syncs.
+- `kanpan_deck`: the one process that writes the journal. Grace and undo,
+  waiters, and the acts it runs in processes of their own.
+- `kanpan_act`: what a decided card does, run beside the deck. The options
+  of each act are fixed here.
+- `kanpan_fleet`: polls `shikisha ls` and `flows`, opens and withdraws cards
+  for permission requests, gates and the reaper, spawns and retires.
+- `kanpan_shikisha`: runs the `shikisha` program by full path without a
+  shell, bounded and timed, and parses its lines.
+- `kanpan_feed`: a counter screens long-poll on; they read the whole state
+  again when it moves.
+- `kanpan_config`: the directory, tokens, spawn roots, port, idle limit.
+- `kanpan_auth`: Nova security callbacks: Host, content type, Origin,
+  bearer token and role.
+- `kanpan_api`: the HTTP API. What an agent may do is decided here by role.
+- `kanpan_cli`: the `kanpan` escript.
+- `priv/static`: the screen. Plain JS, no build step, nothing from a CDN.
+
+## Rules
+
+- kanpan reaches shikisha only through `kanpan_shikisha`, with commands of
+  the closed set for scripts. Never its socket, never Erlang distribution.
+- No value from an agent becomes an argument that could read as a flag: ids
+  are integers, a model or title never starts with `-`, a directory starts
+  with `/`, an agent is one of a fixed list. Keep `acts_test_` passing.
+- An agent never picks a card, never acts on the fleet directly, never gives
+  a card an act or a key, and gets an answer delivered only to its own
+  session. Keep `agent_cannot_pick` passing.
+- The operator sees what will run. A spawn card shows the whole task, the
+  agent, the model and the real directory, or the proposal is refused. A cut
+  body says how much is not shown and needs a hold to confirm.
+- A spawn directory is resolved on disk with links followed before it is
+  checked against the roots, and the resolved path is the one opened.
+- The reaper only proposes. Nothing closes a session without a pick or the
+  operator's own retire.
+- Every state change is a journal event appended and synced first; the state
+  is a pure fold of the events. A new event type goes into `kanpan_state`
+  with a test, and an unknown one changes nothing.
+- Text reaches the DOM only through `textContent`. No `innerHTML`.
+- The operator token is never written to disk in the clear; only its
+  SHA-256. `kanpan link` makes a new one.
+
+## Checks
+
+    rebar3 fmt --check && rebar3 xref && rebar3 eunit && rebar3 ct
+    rebar3 dialyzer
+    elp eqwalize-all && elp lint
+
+CT starts kanpan on port 4079 with a fake `shikisha` script; it never
+touches a real daemon.

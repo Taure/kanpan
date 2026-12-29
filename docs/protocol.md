@@ -1,0 +1,70 @@
+# kanpan HTTP API, v0
+
+Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
+
+## Every request
+
+- `Authorization: Bearer <token>`. The operator token comes from
+  `kanpan link`; the agent token is the file `agent.token` in kanpan's
+  directory. A missing or wrong token gets 401.
+- `Host` must be one kanpan serves (`127.0.0.1:<port>`, `localhost:<port>`,
+  plus any in the `hosts` setting), or 421.
+- A request with a body must be `Content-Type: application/json` (else 415)
+  and, if it carries `Origin`, from the same origin as `Host` (else 401).
+  Bodies are JSON objects up to 64 KB (else 413).
+- Errors are `{"error": "<text>"}`. A route that is the operator's answers
+  an agent with 403.
+
+## Cards
+
+A card:
+
+    {"id": "...", "from": "57", "kind": "question", "title": "Merge the PR?",
+     "body": "...", "options": ["Yes", "No"], "recommend": 1, "dissent": [],
+     "risk": "normal", "status": "open", "choice": null, "note": "",
+     "deliver_at": null, "delivery": null, "key": null,
+     "act": {"type": "reply", "session": 57}, "created": 1767052800000}
+
+`status` is one of `open`, `pending` (picked, in its grace period),
+`decided`, `dismissed`, `withdrawn` (kanpan closed it because what it asked
+about went away). `later` keeps a card open and moves it to the back.
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| POST | `/cards` | both | Ask. Body: `title` (required, one line), `options` (up to 6; none means free text), `body`, `recommend` (1-based), `risk` (`normal` or `high`), `kind`, `from`, `reply_to` (must equal `from`). 201 with the card. |
+| GET | `/cards/:id` | both | The card. `?wait=S` waits up to 55 s for it to leave `open`/`pending`. |
+| POST | `/cards/:id/pick` | operator | Body: `choice` (an option's text, its number, or free text when there are no options), `note`. The card goes `pending` for the grace period, then `decided`, then its act runs. |
+| POST | `/cards/:id/undo` | operator | Back to `open` while `pending`. |
+| POST | `/cards/:id/later` | operator | To the back of the queue. |
+| POST | `/cards/:id/dismiss` | operator | Closed without an answer. |
+
+An agent cannot set `act` or `key`; the cards kanpan opens itself
+(permission requests, gates, spawns, retirements) carry one, and picking
+them does the act:
+
+| act | options |
+|---|---|
+| `reply` | the card's own; the answer is sent to the session |
+| `allow` | Allow, Deny |
+| `gate` | Approve, Reject, Send back (the note is the reason) |
+| `spawn` | Spawn, Refuse |
+| `retire` | Retire, Keep a day, Keep a week |
+
+## Screen
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/state` | operator | `{"version", "deck", "fleet"}`: the whole state. |
+| GET | `/wait?since=V&ms=M` | operator | Returns `{"version"}` when it passes `V`, or after `M` ms (at most 55 s). Read `/state` again when it moves. |
+
+## Fleet
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/fleet` | both | `{"sessions", "flows", "error", "at"}`. A session has `id`, `state`, `title`, `agent`, `dir`, `charter` (`purpose`, `parent`, `idle`, `until`) and `idle` seconds. |
+| POST | `/fleet/spawn` | operator | Body: `agent` (claude, vibe, opencode, pi), `model`, `dir` (under the roots), `purpose`, `text`, `title`. Opens a spawn card already picked; 202 `{"card"}`. |
+| POST | `/fleet/spawn` | agent | Same body plus `from`. Opens a spawn card for the operator; 201 with the card. |
+| POST | `/fleet/:id/retire` | operator | Closes the session now. |
+| POST | `/fleet/:id/retire` | agent | Body: `from`, `reason`. Opens a retire card. |
+| POST | `/fleet/:id/send` | operator | Body: `text`. Sends it to the session. |
+| POST | `/fleet/:id/charter` | both | Body: `purpose`, `idle` (seconds). The operator sets it; an agent only where none is recorded. |
