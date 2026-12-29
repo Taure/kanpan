@@ -9,7 +9,7 @@ The options of each kind of act are fixed here, and a choice that is none of
 them does nothing.
 """.
 
--export([run/2, options/1, preamble/2]).
+-export([run/2, options/1, preamble/3]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -98,38 +98,51 @@ start(#{
         false ->
             {error, ~"dir is not under a root kanpan may spawn in"};
         true ->
-            case
-                kanpan_shikisha:new(#{
-                    agent => Agent, model => Model, dir => Dir, text => preamble(Purpose, Text)
-                })
-            of
+            case kanpan_shikisha:new(#{agent => Agent, model => Model, dir => Dir}) of
                 {ok, N} ->
+                    Id = integer_to_binary(N),
                     _ = kanpan_shikisha:title(N, Title),
-                    tell(
-                        Parent,
-                        <<"Spawned session ", (integer_to_binary(N))/binary, ": ", Title/binary>>
-                    ),
+                    Sent = kanpan_shikisha:send(N, preamble(N, Purpose, Text)),
+                    tell(Parent, <<"Spawned session ", Id/binary, ": ", Title/binary>>),
                     Charter = #{
                         ~"type" => ~"agent.chartered",
                         ~"session" => N,
                         ~"purpose" => Purpose,
                         ~"parent" => Parent
                     },
-                    {ok, <<"spawned session ", (integer_to_binary(N))/binary>>, [Charter]};
+                    Delivery =
+                        case Sent of
+                            ok ->
+                                <<"spawned session ", Id/binary>>;
+                            {error, R} ->
+                                <<"spawned session ", Id/binary, ", its first prompt failed: ",
+                                    R/binary>>
+                        end,
+                    {ok, Delivery, [Charter]};
                 {error, _} = E ->
                     E
             end
     end.
 
--doc "The first prompt of a session kanpan opens: its purpose, how to reach the operator, then the task.".
--spec preamble(binary(), binary()) -> binary().
-preamble(Purpose, Text) ->
+-doc "The first prompt of a session kanpan opens: who it is, its purpose, how to reach the operator, then the task.".
+-spec preamble(pos_integer(), binary(), binary()) -> binary().
+preamble(N, Purpose, Text) ->
+    Id = integer_to_binary(N),
     iolist_to_binary([
-        ~"You were started through kanpan, the operator's deck, for this purpose:\n\n",
+        ~"You are shikisha session ",
+        Id,
+        ~", started through kanpan, the operator's deck, for this purpose:\n\n",
         Purpose,
-        ~"\n\nWhen you need a decision from the operator, ask with `kanpan ask` and wait for the answer; ",
-        ~"do not guess on anything that is hard to undo. When the purpose is met, or it cannot be, ",
-        ~"say so and run `kanpan done` so that the operator can retire this session.\n\nTask:\n\n",
+        ~"\n\nWhen you need a decision from the operator, ask and wait for the answer:\n",
+        [
+            ~"  kanpan ask --from ",
+            Id,
+            ~" --option \"First\" --option \"Second\" --wait 3600 \"The question\"\n"
+        ],
+        ~"Do not guess on anything that is hard to undo. When the purpose is met, or cannot be, say so and run:\n",
+        [~"  kanpan done --session ", Id, ~" --reason \"one line on the outcome\"\n"],
+        ~"so that the operator can retire this session. To hand part of the work to a new agent, ",
+        [~"propose it with `kanpan spawn --from ", Id, ~"`; the operator decides.\n\nTask:\n\n"],
         Text
     ]).
 

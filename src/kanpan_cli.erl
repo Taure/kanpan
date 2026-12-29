@@ -1,0 +1,289 @@
+-module(kanpan_cli).
+-moduledoc """
+`kanpan`, the command an agent runs to reach the operator: ask and wait for
+the answer, propose a spawn, say it is done. It speaks HTTP to the running
+deck at `KANPAN_URL` (default `http://127.0.0.1:4070`) with the agent token
+from kanpan's directory (`KANPAN_DIR`, default the user data dir).
+
+`kanpan link` prints the operator's link, with the operator token in the
+URL fragment, which a browser never sends to the server.
+
+Exit status: 0 on an answer or success, 2 when the card was dismissed or
+withdrawn, 3 when a wait ran out, 1 on any error.
+""".
+
+-export([main/1, parse/1]).
+
+-define(USAGE,
+    "usage: kanpan ask [--from ID] [--option TEXT]... [--recommend N] [--body TEXT] [--risk high]\n"
+    "                  [--reply-to SESSION] [--wait SECONDS] TITLE\n"
+    "       kanpan card ID [--wait SECONDS]\n"
+    "       kanpan spawn --from ID --purpose TEXT --dir DIR [--agent AGENT] [--model MODEL] [--title TEXT] TASK\n"
+    "       kanpan done --session N [--from ID] [--reason TEXT]\n"
+    "       kanpan charter --session N PURPOSE\n"
+    "       kanpan fleet\n"
+    "       kanpan link\n"
+).
+
+-spec main([string()]) -> no_return().
+main(Args) ->
+    {ok, _} = application:ensure_all_started([inets, ssl]),
+    Words = [unicode:characters_to_binary(A) || A <- Args],
+    case parse([W || W <- Words, is_binary(W)]) of
+        {ok, Command} ->
+            halt(run(Command));
+        usage ->
+            io:put_chars(standard_error, ?USAGE),
+            halt(1)
+    end.
+
+-doc "The command the words ask for, or `usage`.".
+-spec parse([binary()]) -> {ok, tuple() | fleet | link} | usage.
+parse([~"ask" | Rest]) ->
+    case flags(Rest, #{options => []}) of
+        {Opts, [Title | Tail]} -> {ok, {ask, Opts#{title => join([Title | Tail])}}};
+        _ -> usage
+    end;
+parse([~"card", Id | Rest]) ->
+    Hex = fun(C) -> (C >= $0 andalso C =< $9) orelse (C >= $a andalso C =< $f) orelse C =:= $- end,
+    case {lists:all(Hex, binary_to_list(Id)), flags(Rest, #{})} of
+        {true, {Opts, []}} -> {ok, {card, Id, Opts}};
+        _ -> usage
+    end;
+parse([~"spawn" | Rest]) ->
+    case flags(Rest, #{}) of
+        {#{from := _, purpose := _, dir := _} = Opts, [_ | _] = Task} ->
+            {ok, {spawn, Opts#{text => join(Task)}}};
+        _ ->
+            usage
+    end;
+parse([~"done" | Rest]) ->
+    case flags(Rest, #{}) of
+        {#{session := _} = Opts, []} -> {ok, {done, Opts}};
+        _ -> usage
+    end;
+parse([~"charter" | Rest]) ->
+    case flags(Rest, #{}) of
+        {#{session := _} = Opts, [_ | _] = Purpose} ->
+            {ok, {charter, Opts#{purpose => join(Purpose)}}};
+        _ ->
+            usage
+    end;
+parse([~"fleet"]) ->
+    {ok, fleet};
+parse([~"link"]) ->
+    {ok, link};
+parse(_) ->
+    usage.
+
+flags([~"--option", V | Rest], #{options := Os} = Opts) ->
+    flags(Rest, Opts#{options := Os ++ [V]});
+flags([~"--from", V | Rest], Opts) ->
+    flags(Rest, Opts#{from => V});
+flags([~"--body", V | Rest], Opts) ->
+    flags(Rest, Opts#{body => V});
+flags([~"--risk", V | Rest], Opts) ->
+    flags(Rest, Opts#{risk => V});
+flags([~"--purpose", V | Rest], Opts) ->
+    flags(Rest, Opts#{purpose => V});
+flags([~"--dir", V | Rest], Opts) ->
+    flags(Rest, Opts#{dir => V});
+flags([~"--agent", V | Rest], Opts) ->
+    flags(Rest, Opts#{agent => V});
+flags([~"--model", V | Rest], Opts) ->
+    flags(Rest, Opts#{model => V});
+flags([~"--title", V | Rest], Opts) ->
+    flags(Rest, Opts#{title => V});
+flags([~"--reason", V | Rest], Opts) ->
+    flags(Rest, Opts#{reason => V});
+flags([Flag, V | Rest], Opts) when
+    Flag =:= ~"--wait"; Flag =:= ~"--session"; Flag =:= ~"--recommend"; Flag =:= ~"--reply-to"
+->
+    case string:to_integer(V) of
+        {N, <<>>} when is_integer(N), N >= 0 -> flags(Rest, Opts#{key(Flag) => N});
+        _ -> error
+    end;
+flags([<<"--", _/binary>> | _], _) ->
+    error;
+flags(Rest, Opts) ->
+    {Opts, Rest}.
+
+key(~"--wait") -> wait;
+key(~"--session") -> session;
+key(~"--recommend") -> recommend;
+key(~"--reply-to") -> reply_to.
+
+join([W]) -> W;
+join([W | Rest]) -> <<W/binary, " ", (join(Rest))/binary>>.
+
+run({ask, Opts}) ->
+    Body = maps:with([title, options, from, body, risk, recommend, reply_to], Opts),
+    case call(post, ~"/api/cards", Body) of
+        {ok, #{~"id" := Id} = Card} ->
+            case maps:get(wait, Opts, 0) of
+                0 ->
+                    say([Id, $\n]),
+                    0;
+                S ->
+                    await(Id, S, Card)
+            end;
+        {error, E} ->
+            fail(E)
+    end;
+run({card, Id, Opts}) ->
+    case call(get, <<"/api/cards/", Id/binary>>, none) of
+        {ok, Card} ->
+            case maps:get(wait, Opts, 0) of
+                0 -> answer(Card);
+                S -> await(Id, S, Card)
+            end;
+        {error, E} ->
+            fail(E)
+    end;
+run({spawn, Opts}) ->
+    Body = maps:with([from, purpose, dir, agent, model, title, text], Opts),
+    case call(post, ~"/api/fleet/spawn", maps:merge(#{agent => ~"claude"}, Body)) of
+        {ok, #{~"id" := Id}} ->
+            say([
+                ~"proposed: card ",
+                Id,
+                ~"; the operator decides. kanpan card ",
+                Id,
+                ~" --wait 3600\n"
+            ]),
+            0;
+        {error, E} ->
+            fail(E)
+    end;
+run({done, #{session := N} = Opts}) ->
+    Body = #{
+        from => maps:get(from, Opts, integer_to_binary(N)),
+        reason => maps:get(reason, Opts, ~"done")
+    },
+    case call(post, <<"/api/fleet/", (integer_to_binary(N))/binary, "/retire">>, Body) of
+        {ok, _} ->
+            say(~"the operator has been asked to retire this session\n"),
+            0;
+        {error, E} ->
+            fail(E)
+    end;
+run({charter, #{session := N, purpose := P}}) ->
+    case
+        call(post, <<"/api/fleet/", (integer_to_binary(N))/binary, "/charter">>, #{purpose => P})
+    of
+        {ok, _} -> 0;
+        {error, E} -> fail(E)
+    end;
+run(fleet) ->
+    case call(get, ~"/api/fleet", none) of
+        {ok, #{~"sessions" := Sessions}} ->
+            [say(line(S)) || S <- Sessions],
+            0;
+        {ok, _} ->
+            fail(~"unexpected answer");
+        {error, E} ->
+            fail(E)
+    end;
+run(link) ->
+    say([url(), ~"/#t=", token(operator), $\n]),
+    0.
+
+line(#{~"id" := Id, ~"state" := State, ~"title" := Title} = S) ->
+    Purpose =
+        case maps:get(~"charter", S, null) of
+            #{~"purpose" := P} -> P;
+            _ -> ~"(no purpose)"
+        end,
+    io_lib:format("~b\t~ts\t~ts\t~ts~n", [Id, State, Title, Purpose]).
+
+await(Id, Seconds, Card) ->
+    Deadline = erlang:monotonic_time(second) + Seconds,
+    await(Id, Deadline, Card, open).
+
+await(Id, Deadline, #{~"status" := Status} = Card, _) when
+    Status =/= ~"open", Status =/= ~"pending"
+->
+    _ = Id,
+    _ = Deadline,
+    answer(Card);
+await(Id, Deadline, Card, _) ->
+    case Deadline - erlang:monotonic_time(second) of
+        Left when is_integer(Left), Left > 0 ->
+            Path =
+                <<"/api/cards/", Id/binary, "?wait=", (integer_to_binary(min(Left, 50)))/binary>>,
+            case call(get, Path, none) of
+                {ok, Next} ->
+                    await(Id, Deadline, Next, open);
+                {error, _} ->
+                    timer:sleep(3000),
+                    await(Id, Deadline, Card, open)
+            end;
+        _ ->
+            say(~"no answer yet\n"),
+            3
+    end.
+
+answer(#{~"status" := ~"decided", ~"choice" := Choice} = Card) ->
+    Note =
+        case maps:get(~"note", Card, ~"") of
+            N when is_binary(N), N =/= <<>> -> [~"Note: ", N, $\n];
+            _ -> []
+        end,
+    say([~"Decision: ", Choice, $\n, Note]),
+    0;
+answer(#{~"status" := Status}) when Status =:= ~"dismissed"; Status =:= ~"withdrawn" ->
+    say([~"The operator did not answer: ", Status, $\n]),
+    2;
+answer(#{~"status" := ~"pending", ~"choice" := Choice}) ->
+    say([~"Picked, not final yet: ", Choice, $\n]),
+    3;
+answer(#{~"status" := _}) ->
+    say(~"no answer yet\n"),
+    3.
+
+call(Method, Path, Body) ->
+    Url = binary_to_list(iolist_to_binary([url(), Path])),
+    Headers = [{"authorization", "Bearer " ++ binary_to_list(token(agent))}],
+    Req =
+        case Body of
+            none -> {Url, Headers};
+            _ -> {Url, Headers, "application/json", iolist_to_binary(json:encode(Body))}
+        end,
+    case
+        httpc:request(Method, Req, [{timeout, 60000}, {autoredirect, false}], [
+            {body_format, binary}
+        ])
+    of
+        {ok, {{_, Status, _}, _, Resp}} when is_binary(Resp), Status >= 200, Status < 300 ->
+            case kanpan_json:decode(Resp) of
+                {ok, #{} = M} -> {ok, M};
+                _ -> {error, ~"the deck gave an answer that is not JSON"}
+            end;
+        {ok, {{_, _, _}, _, Resp}} when is_binary(Resp) ->
+            case kanpan_json:decode(Resp) of
+                {ok, #{~"error" := E}} when is_binary(E) -> {error, E};
+                _ -> {error, ~"the deck refused"}
+            end;
+        _ ->
+            {error, ~"cannot reach the deck; is kanpan running?"}
+    end.
+
+url() ->
+    case os:getenv("KANPAN_URL") of
+        U when is_list(U), U =/= [] -> unicode:characters_to_binary(string:trim(U, trailing, "/"));
+        _ -> ~"http://127.0.0.1:4070"
+    end.
+
+token(Role) ->
+    case os:getenv("KANPAN_DIR") of
+        D when is_list(D), D =/= [] -> application:set_env(kanpan, dir, D);
+        _ -> ok
+    end,
+    kanpan_config:token(Role).
+
+say(IoData) ->
+    io:put_chars(IoData).
+
+fail(E) ->
+    io:put_chars(standard_error, [~"kanpan: ", E, $\n]),
+    1.

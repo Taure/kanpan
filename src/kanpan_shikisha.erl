@@ -69,16 +69,16 @@ flows() ->
 show(Id) ->
     run([~"show", integer_to_binary(Id)], ?TIMEOUT).
 
--doc "Open a session from a spawn spec. Its first prompt is `Text`.".
--spec new(#{agent := binary(), model := binary() | undefined, dir := binary(), text := binary()}) ->
+-doc "Open a session without a prompt; the caller sends the first one once it knows the id.".
+-spec new(#{agent := binary(), model := binary() | undefined, dir := binary()}) ->
     {ok, pos_integer()} | {error, binary()}.
-new(#{agent := Agent, model := Model, dir := Dir, text := Text}) ->
+new(#{agent := Agent, model := Model, dir := Dir}) ->
     Flags =
         case Model of
             undefined -> [~"--agent", Agent];
             _ -> [~"--agent", Agent, ~"--model", Model]
         end,
-    case run([~"new" | Flags] ++ [Dir, Text], ?TIMEOUT) of
+    case run([~"new" | Flags] ++ [Dir], ?TIMEOUT) of
         {ok, Out} -> number(Out);
         {error, _} = E -> E
     end.

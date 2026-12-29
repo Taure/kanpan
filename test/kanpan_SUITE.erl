@@ -201,7 +201,8 @@ spawn(Config) ->
         binary:match(Log, ~"title 99 Fix flaky test in repo") =/= nomatch
     end),
     Log = log(),
-    {match, _} = re:run(Log, ~"new --agent claude \\S+/repo You were started through kanpan"),
+    {match, _} = re:run(Log, ~"new --agent claude \\S+/repo\n"),
+    {match, _} = re:run(Log, ~"send 99 You are shikisha session 99"),
     {match, _} = re:run(Log, ~"send 57 Spawned session 99"),
     {200, #{~"deck" := #{~"charters" := [#{~"session" := 99, ~"parent" := ~"57"}]}}} = get(
         operator, "/api/state"
