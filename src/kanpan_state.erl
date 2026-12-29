@@ -10,7 +10,7 @@ the journal still has them.
 """.
 
 -export([new/0, apply/2, card/2, open/1, recent/1, pending/1, undelivered/1, interrupted/1]).
--export([keyed/2, charter/2, charters/1]).
+-export([keyed/2, charter/2, charters/1, essential/2]).
 
 -export_type([state/0, event/0, charter/0]).
 
@@ -100,6 +100,25 @@ apply(#{~"type" := ~"agent.retired", ~"session" := N}, #{charters := Cs} = S) wh
     S#{charters := maps:remove(N, Cs)};
 apply(_, S) ->
     S.
+
+-doc """
+The events of `Events` that still shape `State`, the state they replay to:
+those of the cards it holds, and those of its charters since each session
+was last retired. Replaying them gives `State` again.
+""".
+-spec essential([event()], state()) -> [event()].
+essential(Events, #{cards := Cards, charters := Charters}) ->
+    Since = #{N => Seq || #{~"type" := ~"agent.retired", ~"session" := N, ~"seq" := Seq} <- Events},
+    [E || E <- Events, shapes(E, Cards, Charters, Since)].
+
+shapes(#{~"type" := <<"card.", _/binary>>, ~"card" := #{~"id" := Id}}, Cards, _, _) ->
+    is_map_key(Id, Cards);
+shapes(#{~"type" := <<"card.", _/binary>>, ~"id" := Id}, Cards, _, _) ->
+    is_map_key(Id, Cards);
+shapes(#{~"type" := <<"agent.", _/binary>>, ~"session" := N} = E, _, Charters, Since) ->
+    is_map_key(N, Charters) andalso maps:get(~"seq", E, 0) > maps:get(N, Since, -1);
+shapes(_, _, _, _) ->
+    false.
 
 parent(P) when is_binary(P), byte_size(P) > 0, byte_size(P) =< 80 ->
     case binary:match(P, [~"\n", ~"\r", ~"\t"]) of

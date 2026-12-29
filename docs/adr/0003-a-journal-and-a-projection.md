@@ -33,6 +33,11 @@ file as `.bad` and the good prefix. Sequence numbers must be consecutive.
   marked "may have spawned" for the operator to check, so a crash never
   opens a second session. Replies, permission answers and gate moves may
   arrive twice.
-- The journal grows without bound and is refused above 256 MB. Compaction
-  into a snapshot is the next step before long-lived use.
+- When the deck starts with a journal over `compact_at` (16 MB), it copies
+  the journal to `journal-<ms>.jsonl` as an archive and rewrites it with
+  only the events that still shape the state (`kanpan_state:essential/2`),
+  numbered afresh. It keeps the result only if replaying it gives exactly
+  the state the whole journal gave. The archive keeps the audit trail;
+  nothing reads it. A journal is still refused above 256 MB, so a deck that
+  never restarts would need compaction while it runs.
 - The cluster side, where Postgres is already there, may move to tsuzuki.

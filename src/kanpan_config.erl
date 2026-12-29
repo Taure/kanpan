@@ -25,6 +25,7 @@ split hold (docs/adr/0002).
     idle/0,
     children/0,
     orphan_grace/0,
+    compact_at/0,
     cli_env/0
 ]).
 
@@ -212,6 +213,14 @@ children() ->
     case application:get_env(kanpan, children) of
         {ok, N} when is_integer(N), N >= 0 -> N;
         _ -> 3
+    end.
+
+-doc "The journal size in bytes above which the deck compacts it when it starts.".
+-spec compact_at() -> non_neg_integer().
+compact_at() ->
+    case application:get_env(kanpan, compact_at) of
+        {ok, B} when is_integer(B), B >= 0 -> B;
+        _ -> 16777216
     end.
 
 -doc "Seconds a session whose parent is gone may sit idle before the reaper asks about it.".

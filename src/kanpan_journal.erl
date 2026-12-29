@@ -12,7 +12,7 @@ bad line was the last one, cut short by a crash. The directory is 0700 and
 the file 0600.
 """.
 
--export([open/1, append/2, close/1, read/1]).
+-export([open/1, append/2, close/1, read/1, rewrite/3]).
 
 -export_type([journal/0]).
 
@@ -67,6 +67,45 @@ append(Event, #{fd := Fd, seq := Seq} = J) ->
                 ok -> {ok, decoded(Stamped), J#{seq := Next}};
                 {error, _} = E -> E
             end;
+        {error, _} = E ->
+            E
+    end.
+
+-doc """
+Replace the journal at `Path` with `Events`, numbered afresh. The old file
+is first copied to `Archive`, which nothing reads again; the new one takes
+its place in one rename, so a crash leaves one or the other whole.
+""".
+-spec rewrite(file:filename_all(), file:filename_all(), [kanpan_state:event()]) ->
+    ok | {error, term()}.
+rewrite(Path, Archive, Events) ->
+    New = iolist_to_binary([Path, ~".new"]),
+    case file:copy(Path, Archive) of
+        {ok, _} ->
+            maybe
+                ok ?= file:change_mode(Archive, 8#600),
+                ok ?= synced(New, lines(Events, 1)),
+                file:rename(New, Path)
+            end;
+        {error, _} = E ->
+            E
+    end.
+
+lines([], _) -> [];
+lines([E | Rest], N) -> [json:encode(E#{~"seq" => N}), $\n | lines(Rest, N + 1)].
+
+synced(File, Data) ->
+    _ = file:delete(File),
+    case file:open(File, [write, exclusive, raw, binary]) of
+        {ok, Fd} ->
+            Result =
+                maybe
+                    ok ?= file:change_mode(File, 8#600),
+                    ok ?= file:write(Fd, Data),
+                    file:datasync(Fd)
+                end,
+            _ = file:close(Fd),
+            Result;
         {error, _} = E ->
             E
     end.
