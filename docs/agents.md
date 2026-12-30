@@ -5,7 +5,16 @@ on the machine can use it the same way.
 
 The `kanpan` command talks to the deck at `KANPAN_URL` (default
 `http://127.0.0.1:4070`) with the agent token from `KANPAN_DIR` (default
-`~/.local/share/kanpan`).
+`~/.local/share/kanpan`), or the token in `KANPAN_TOKEN` if it is set.
+
+## A token of your own
+
+An agent that is not a kanpan session can be given a token of its own:
+the operator runs `kanpan agent add NAME` and hands the agent the token it
+prints, as `KANPAN_TOKEN`. With it you speak as NAME: leave `--from` out,
+it is set for you, and another `--from` is refused. You cannot use
+`--reply-to` or `--to`; wait for answers instead. You can ask and talk,
+nothing else (ADR 0009).
 
 ## Ask the operator
 

@@ -38,6 +38,9 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan link\n"
     "       kanpan devices\n"
     "       kanpan unlink NAME\n"
+    "       kanpan agent add NAME                 a token of its own for an agent; printed once\n"
+    "       kanpan agent remove NAME\n"
+    "       kanpan agents\n"
 ).
 
 -spec main([string()]) -> no_return().
@@ -53,7 +56,7 @@ main(Args) ->
     end.
 
 -doc "The command the words ask for, or `usage`.".
--spec parse([binary()]) -> {ok, tuple() | fleet | link | devices | mcp} | usage.
+-spec parse([binary()]) -> {ok, tuple() | fleet | link | devices | mcp | agents} | usage.
 parse([~"mcp"]) ->
     {ok, mcp};
 parse([~"ask" | Rest]) ->
@@ -107,6 +110,12 @@ parse([~"devices"]) ->
     {ok, devices};
 parse([~"unlink", Name]) ->
     {ok, {unlink, Name}};
+parse([~"agents"]) ->
+    {ok, agents};
+parse([~"agent", ~"add", Name]) ->
+    {ok, {agent_add, Name}};
+parse([~"agent", ~"remove", Name]) ->
+    {ok, {agent_remove, Name}};
 parse(_) ->
     usage.
 
@@ -296,6 +305,30 @@ run(devices) ->
     _ = dir(),
     [say([D, $\n]) || D <- kanpan_config:devices()],
     0;
+run(agents) ->
+    _ = dir(),
+    [say([A, $\n]) || A <- kanpan_config:agents()],
+    0;
+run({agent_add, Name}) ->
+    _ = dir(),
+    case kanpan_config:add_agent(Name) of
+        {ok, Token} ->
+            say([Token, $\n]),
+            io:put_chars(standard_error, [
+                ~"the agent sets KANPAN_TOKEN to it and speaks as ",
+                Name,
+                ~"; it is not shown again\n"
+            ]),
+            0;
+        {error, E} ->
+            fail(E)
+    end;
+run({agent_remove, Name}) ->
+    _ = dir(),
+    case kanpan_config:remove_agent(Name) of
+        ok -> 0;
+        {error, E} -> fail(E)
+    end;
 run({unlink, Name}) ->
     _ = dir(),
     case kanpan_config:unlink(Name) of
@@ -452,9 +485,16 @@ url() ->
         _ -> ~"http://127.0.0.1:4070"
     end.
 
+%% An agent with a token of its own (ADR 0009) gives it in KANPAN_TOKEN;
+%% any other uses the shared one in kanpan's directory.
 token(agent) ->
-    _ = dir(),
-    kanpan_config:token(agent).
+    case os:getenv("KANPAN_TOKEN") of
+        T when is_list(T), length(T) =:= 43 ->
+            unicode:characters_to_binary(T);
+        _ ->
+            _ = dir(),
+            kanpan_config:token(agent)
+    end.
 
 dir() ->
     case os:getenv("KANPAN_DIR") of

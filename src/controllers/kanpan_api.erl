@@ -77,7 +77,9 @@ brief(Req) ->
 
 -spec ask(cowboy_req:req()) -> tuple().
 ask(Req) ->
-    with_body(Req, fun(Body) -> card_reply(kanpan_deck:ask(Body), 201) end).
+    with_body(Req, fun(In) ->
+        spoken(Req, In, fun(Body) -> card_reply(kanpan_deck:ask(Body), 201) end)
+    end).
 
 -spec card(cowboy_req:req()) -> tuple().
 card(#{bindings := #{~"id" := Id}} = Req) when is_binary(Id) ->
@@ -112,9 +114,14 @@ act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id)
 -spec open_thread(cowboy_req:req()) -> tuple().
 open_thread(Req) ->
     with_body(Req, fun
-        (#{~"goal" := _}) -> fail(400, ~"a goal is opened with /api/goals");
-        (#{~"dir" := _}) -> fail(400, ~"a goal is opened with /api/goals");
-        (Body) -> thread_reply(kanpan_deck:thread_open(Body, role(Req)), 201)
+        (#{~"goal" := _}) ->
+            fail(400, ~"a goal is opened with /api/goals");
+        (#{~"dir" := _}) ->
+            fail(400, ~"a goal is opened with /api/goals");
+        (In) ->
+            spoken(Req, In, fun(Body) ->
+                thread_reply(kanpan_deck:thread_open(Body, role(Req)), 201)
+            end)
     end).
 
 -spec goal(cowboy_req:req()) -> tuple().
@@ -136,9 +143,13 @@ thread_act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_bin
     with_body(Req, fun(Body) ->
         case {Action, role(Req)} of
             {~"say", Who} ->
-                thread_reply(kanpan_deck:thread_say(Id, Body, Who), 200);
+                spoken(Req, Body, fun(B) ->
+                    thread_reply(kanpan_deck:thread_say(Id, B, Who), 200)
+                end);
             {~"close", Who} ->
-                thread_reply(kanpan_deck:thread_close(Id, Body, Who), 200);
+                spoken(Req, Body, fun(B) ->
+                    thread_reply(kanpan_deck:thread_close(Id, B, Who), 200)
+                end);
             {~"read", operator} ->
                 thread_reply(kanpan_deck:thread_read(Id, int(maps:get(~"n", Body, null), 0)), 200);
             {~"read", agent} ->
@@ -292,6 +303,33 @@ operator(Req, Then) ->
         operator -> Then();
         agent -> fail(403, ~"this is the operator's")
     end.
+
+spoken(Req, Body, Then) ->
+    case speaks(Req, Body) of
+        {ok, B} -> Then(B);
+        {error, Why} -> fail(403, Why)
+    end.
+
+%% Who an agent speaks as (ADR 0009): a named agent's token names it, it has
+%% no session here to be answered in, and no other agent takes its name.
+speaks(#{auth_data := #{role := agent, name := Name}}, Body) when is_binary(Name) ->
+    case Body of
+        #{~"from" := F} when F =/= null, F =/= Name ->
+            {error, iolist_to_binary([~"this token speaks as ", Name])};
+        #{~"reply_to" := R} when R =/= null ->
+            {error, ~"a named agent has no session here"};
+        #{~"to" := T} when T =/= null ->
+            {error, ~"a named agent has no session here"};
+        _ ->
+            {ok, Body#{~"from" => Name}}
+    end;
+speaks(#{auth_data := #{role := agent}}, #{~"from" := F} = Body) when is_binary(F) ->
+    case lists:member(F, kanpan_config:agents()) of
+        true -> {error, ~"that name belongs to an agent with a token of its own"};
+        false -> {ok, Body}
+    end;
+speaks(_, Body) ->
+    {ok, Body}.
 
 role(#{auth_data := #{role := Role}}) -> Role;
 role(_) -> agent.

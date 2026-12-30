@@ -42,12 +42,36 @@ guard(Req, Roles) ->
                 end,
             Token = bearer(Req),
             case kanpan_config:check(Token, Allowed) of
-                {ok, Role} -> {true, #{role => Role, device => device(Token), remote => Remote}};
-                error -> refuse(401, ~"a valid token is required")
+                {ok, operator} ->
+                    {true, #{role => operator, device => device(Token), remote => Remote}};
+                {ok, agent} ->
+                    agent(Req, Token, Remote);
+                error ->
+                    refuse(401, ~"a valid token is required")
             end;
         Refused ->
             Refused
     end.
+
+%% A named agent (ADR 0009) asks and talks: cards and threads, nothing else.
+agent(Req, Token, Remote) ->
+    case kanpan_config:agent(Token) of
+        none ->
+            {true, #{role => agent, device => none, name => none, remote => Remote}};
+        {ok, Name} ->
+            case talks(cowboy_req:path(Req)) of
+                true -> {true, #{role => agent, device => none, name => Name, remote => Remote}};
+                false -> refuse(403, ~"a named agent asks and talks; nothing else")
+            end
+    end.
+
+talks(<<"/api/cards", Rest/binary>>) -> under(Rest);
+talks(<<"/api/threads", Rest/binary>>) -> under(Rest);
+talks(_) -> false.
+
+under(<<>>) -> true;
+under(<<"/", _/binary>>) -> true;
+under(_) -> false.
 
 device(Token) ->
     case kanpan_config:device(Token) of

@@ -26,7 +26,8 @@
     interrupted/1,
     compaction/1,
     push/1,
-    remote/1
+    remote/1,
+    named/1
 ]).
 
 -define(PORT, 4079).
@@ -55,7 +56,8 @@ all() ->
         interrupted,
         compaction,
         push,
-        remote
+        remote,
+        named
     ].
 
 init_per_suite(Config) ->
@@ -316,6 +318,48 @@ remote(_Config) ->
     ),
     {200, _} = request(delete, "/api/devices/phone", [auth(operator)], {"application/json", ~"{}"}),
     {401, _} = request(get, "/api/state", [Bearer], none).
+
+named(_Config) ->
+    {ok, Token} = kanpan_config:add_agent(~"lab"),
+    Lab = {"authorization", "Bearer " ++ binary_to_list(Token)},
+    Post = fun(Path, Body) ->
+        request(post, Path, [Lab], {"application/json", json:encode(Body)})
+    end,
+    {201, #{~"id" := Card, ~"from" := ~"lab"}} =
+        Post("/api/cards", #{title => ~"Which?", options => [~"A", ~"B"]}),
+    {201, #{~"from" := ~"lab"}} =
+        Post("/api/cards", #{title => ~"Again?", options => [~"A"], from => ~"lab"}),
+    {403, #{~"error" := ~"this token speaks as lab"}} =
+        Post("/api/cards", #{title => ~"Who?", options => [~"A"], from => ~"57"}),
+    {403, _} = Post("/api/cards", #{title => ~"Who?", options => [~"A"], reply_to => ~"57"}),
+    {403, _} = post(agent, "/api/cards", #{title => ~"Me?", options => [~"A"], from => ~"lab"}),
+    {201, _} = post(agent, "/api/cards", #{title => ~"Me?", options => [~"A"], from => ~"57"}),
+    {200, #{~"id" := Card}} =
+        request(get, "/api/cards/" ++ binary_to_list(Card), [Lab], none),
+    {201, #{~"id" := Thread, ~"from" := ~"lab"}} =
+        Post("/api/threads", #{title => ~"Hello", text => ~"From the lab"}),
+    {403, _} = Post("/api/threads", #{title => ~"T", text => ~"x", to => 57}),
+    Path = "/api/threads/" ++ binary_to_list(Thread),
+    {200, #{~"count" := 2}} = Post(Path ++ "/say", #{text => ~"Still here"}),
+    {403, _} = Post(Path ++ "/say", #{text => ~"x", from => ~"57"}),
+    {400, _} = post(agent, Path ++ "/say", #{text => ~"x", from => ~"58"}),
+    {403, _} = post(agent, Path ++ "/close", #{from => ~"lab"}),
+    {403, _} = request(get, "/api/state", [Lab], none),
+    {403, _} = request(get, "/api/fleet", [Lab], none),
+    {403, _} = request(get, "/api/brief", [Lab], none),
+    {403, _} = Post("/api/fleet/spawn", #{dir => ~"/tmp", task => ~"x"}),
+    {403, _} = Post("/api/fleet/57/send", #{text => ~"x"}),
+    {403, _} = Post("/api/goals", #{title => ~"G", goal => ~"x", dir => ~"/tmp"}),
+    {403, _} = Post("/api/cards/" ++ binary_to_list(Card) ++ "/pick", #{choice => 0}),
+    {200, #{~"status" := ~"closed"}} = Post(Path ++ "/close", #{}),
+    application:set_env(kanpan, remote, #{
+        ip => {127, 0, 0, 1}, host => ~"kanpan.test", port => ?PORT
+    }),
+    Here = {"host", "kanpan.test:" ++ integer_to_list(?PORT)},
+    {401, _} = request(get, "/api/cards/" ++ binary_to_list(Card), [Lab, Here], none),
+    application:unset_env(kanpan, remote),
+    ok = kanpan_config:remove_agent(~"lab"),
+    {401, _} = Post("/api/cards", #{title => ~"Gone?", options => [~"A"]}).
 
 headers(_Config) ->
     Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),

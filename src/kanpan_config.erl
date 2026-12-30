@@ -27,6 +27,11 @@ split hold (docs/adr/0002).
     enrol/1,
     unlink/1,
     name/1,
+    agent/1,
+    agents/0,
+    add_agent/1,
+    remove_agent/1,
+    agent_name/1,
     keep/2,
     roots/0,
     allowed/1,
@@ -116,7 +121,7 @@ check(_, _) ->
     error.
 
 matches(agent, Presented) ->
-    crypto:hash_equals(token(agent), Presented);
+    crypto:hash_equals(token(agent), Presented) orelse agent(Presented) =/= none;
 matches(operator, Presented) ->
     Hash = hex(Presented),
     Same = fun(Hex) -> crypto:hash_equals(Hex, Hash) end,
@@ -206,6 +211,97 @@ unlink(Name) ->
     of
         ok -> ok;
         _ -> {error, ~"no such device"}
+    end.
+
+-doc "The named agent a token belongs to (ADR 0009), or `none` for any other token.".
+-spec agent(binary()) -> {ok, binary()} | none.
+agent(Presented) when is_binary(Presented), byte_size(Presented) =:= 43 ->
+    Hash = hex(Presented),
+    case [N || {N, H} <- agent_hashes(), crypto:hash_equals(H, Hash)] of
+        [Name | _] -> {ok, Name};
+        [] -> none
+    end;
+agent(_) ->
+    none.
+
+-doc "The named agents.".
+-spec agents() -> [binary()].
+agents() ->
+    [N || {N, _} <- agent_hashes()].
+
+agent_hashes() ->
+    Dir = filename:join(dir(), ~"agents"),
+    case file:list_dir(Dir) of
+        {ok, Files} ->
+            [
+                {Name, Hex}
+             || F <- Files,
+                {ok, Name} <- [agent_stem(path(F))],
+                {ok, <<Hex:64/binary, _/binary>>} <- [file:read_file(filename:join(Dir, F))]
+            ];
+        {error, _} ->
+            []
+    end.
+
+agent_stem(File) ->
+    case string:split(File, ~".sha256", trailing) of
+        [Name, <<>>] when is_binary(Name) ->
+            case agent_name(Name) of
+                true -> {ok, Name};
+                false -> error
+            end;
+        _ ->
+            error
+    end.
+
+-doc """
+Whether `Name` may name an agent: 1 to 48 of `a-z`, `0-9`, `.`, `_` and
+`-`, starting with a letter, so that it never reads as a session id or a
+flag, and not `operator`.
+""".
+-spec agent_name(binary()) -> boolean().
+agent_name(~"operator") ->
+    false;
+agent_name(<<C, _/binary>> = Name) when byte_size(Name) =< 48, C >= $a, C =< $z ->
+    lists:all(
+        fun(X) ->
+            (X >= $a andalso X =< $z) orelse (X >= $0 andalso X =< $9) orelse X =:= $. orelse
+                X =:= $_ orelse X =:= $-
+        end,
+        binary_to_list(Name)
+    );
+agent_name(_) ->
+    false.
+
+-doc """
+A new token for the agent `Name`, whose hash replaces that agent's old one.
+Only the hash is kept; the token reaches the operator once, from
+`kanpan agent add`.
+""".
+-spec add_agent(binary()) -> {ok, binary()} | {error, binary()}.
+add_agent(Name) ->
+    case agent_name(Name) of
+        true ->
+            Token = fresh(),
+            Dir = filename:join(dir(), ~"agents"),
+            ok = filelib:ensure_path(Dir),
+            ok = file:change_mode(dir(), 8#700),
+            ok = file:change_mode(Dir, 8#700),
+            _ = write(filename:join(Dir, <<Name/binary, ".sha256">>), hex(Token)),
+            {ok, Token};
+        false ->
+            {error, ~"an agent name is 1 to 48 of a-z, 0-9, . _ and -, starting with a letter"}
+    end.
+
+-doc "Forget the agent `Name`: its token stops working.".
+-spec remove_agent(binary()) -> ok | {error, binary()}.
+remove_agent(Name) ->
+    case
+        agent_name(Name) andalso
+            file:delete(filename:join([dir(), ~"agents", <<Name/binary, ".sha256">>]))
+    of
+        ok -> ok;
+        _ -> {error, ~"no such agent"}
     end.
 
 -doc "The directories a spawned session may run in or under.".

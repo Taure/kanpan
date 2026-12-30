@@ -35,8 +35,8 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   `GET /api/brief`, read when the Done tab opens.
 - `kanpan_feed`: a counter screens long-poll on; they read the whole state
   again when it moves.
-- `kanpan_config`: the directory, tokens, device tokens, spawn roots, port,
-  idle limit.
+- `kanpan_config`: the directory, tokens, device tokens, named agent
+  tokens, spawn roots, port, idle limit.
 - `kanpan_auth`: Nova security callbacks: Host, content type, Origin,
   bearer token and role; stricter on the remote listener.
 - `kanpan_remote`: the TLS listener on the mesh address from `remote.json`,
@@ -85,6 +85,9 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
+- A named agent's token (ADR 0009) is kept only as a hash in `agents/`,
+  sets the request's `from` to its name, never sets `reply_to` or `to`, and
+  reaches only `/api/cards` and `/api/threads`. Keep `named` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named
   interface, serves TLS only, and takes no agent token. `kanpan_auth` judges
   a request by the listener's address: remote, loopback, or refused.
