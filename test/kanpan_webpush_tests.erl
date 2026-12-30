@@ -84,7 +84,11 @@ origin_test_() ->
         ?_assertEqual(
             ~"https://web.push.apple.com", kanpan_webpush:origin(~"https://web.push.apple.com/x")
         ),
-        ?_assertEqual(~"https://h:8443", kanpan_webpush:origin(~"https://h:8443/x"))
+        ?_assertEqual(~"https://h:8443", kanpan_webpush:origin(~"https://h:8443/x")),
+        ?_assertEqual(
+            ~"https://fcm.googleapis.com",
+            kanpan_webpush:origin(~"https://FCM.googleapis.com:443/x")
+        )
     ].
 
 unb64_test_() ->

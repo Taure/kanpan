@@ -10,8 +10,10 @@
      ]}
  ]},
  {nova, [
-     {use_stacktrace, true},
-     {environment, dev},
+     %% No stacktraces or crash reasons in error pages: a phone on the mesh
+     %% can reach this deck too (docs/adr/0005).
+     {use_stacktrace, false},
+     {environment, prod},
      {json_lib, kanpan_json},
      {cowboy_configuration, #{
          ip => {127, 0, 0, 1},

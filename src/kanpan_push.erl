@@ -5,7 +5,9 @@ subscription gets "N cards wait", end-to-end encrypted for that browser
 (`kanpan_webpush`), so the push service carries it without reading it. No
 agent text is ever in a push: a lock screen shows only the count.
 
-Cards that open within two seconds of each other make one push. A push
+Cards that open within two seconds of each other make one push, and a
+device gets at most one push a minute, so an agent opening card after card
+cannot make a phone buzz on end. A push
 service that answers 404 or 410 has dropped the subscription, so kanpan
 drops it too, as it does those of a device that was unlinked.
 
@@ -18,12 +20,13 @@ every push is in `vapid.json` (0600).
 
 -export([start_link/0, key/0, subscribe/2, unsubscribe/1, opened/1, test/0]).
 -export([subscription/1, allowed/1]).
--export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, format_status/1]).
 
 -include_lib("kernel/include/logger.hrl").
 
 -define(MAX, 8).
 -define(QUIET, 2000).
+-define(GAP, 60000).
 -define(SUBJECT, ~"https://github.com/Taure/kanpan").
 -define(SERVICES, [
     ~"fcm.googleapis.com", ~"updates.push.services.mozilla.com", ~"web.push.apple.com"
@@ -94,7 +97,7 @@ allowed(Endpoint) ->
     case uri_string:parse(Endpoint) of
         #{scheme := ~"https", host := Host} = U when is_binary(Host) ->
             not maps:is_key(userinfo, U) andalso maps:get(port, U, 443) =:= 443 andalso
-                service(string:lowercase(Host));
+                binary:match(Host, ~"%") =:= nomatch andalso service(string:lowercase(Host));
         _ ->
             false
     end.
@@ -109,7 +112,7 @@ service(_) ->
 -spec init([]) -> {ok, map()}.
 init([]) ->
     {ok, _} = application:ensure_all_started([inets, ssl]),
-    {ok, #{keys => vapid(), subs => load(), open => 0, timer => none}}.
+    {ok, #{keys => vapid(), subs => load(), open => 0, timer => none, last => -?GAP}}.
 
 -spec handle_call(term(), gen_server:from(), map()) -> {reply, term(), map()}.
 handle_call(key, _From, #{keys := {Public, _}} = S) ->
@@ -128,8 +131,13 @@ handle_call(_, _From, S) ->
     {reply, {error, ~"unknown"}, S}.
 
 -spec handle_cast(term(), map()) -> {noreply, map()}.
-handle_cast({opened, Open}, #{timer := none} = S) ->
-    {noreply, S#{open := Open, timer := erlang:send_after(?QUIET, self(), push)}};
+handle_cast({opened, Open}, #{timer := none, last := Last} = S) when is_integer(Last) ->
+    Wait =
+        case Last + ?GAP - erlang:monotonic_time(millisecond) of
+            Left when Left > ?QUIET -> Left;
+            _ -> ?QUIET
+        end,
+    {noreply, S#{open := Open, timer := erlang:send_after(Wait, self(), push)}};
 handle_cast({opened, Open}, S) ->
     {noreply, S#{open := Open}};
 handle_cast(test, S) ->
@@ -144,13 +152,20 @@ handle_info(push, #{subs := Subs0, keys := Keys, open := Open} = S) ->
     Subs = [X || #{device := D} = X <- Subs0, D =:= none orelse lists:member(D, Known)],
     Body = iolist_to_binary(json:encode(#{open => Open})),
     _ = [spawn_monitor(fun() -> exit(deliver(Sub, Body, Keys)) end) || Sub <- Subs],
-    {noreply, saved(S#{subs := Subs, timer := none})};
+    {noreply, saved(S#{subs := Subs, timer := none, last := erlang:monotonic_time(millisecond)})};
 handle_info({'DOWN', _, process, _, {gone, E}}, #{subs := Subs} = S) ->
     {noreply, saved(S#{subs := [X || #{endpoint := E2} = X <- Subs, E2 =/= E]})};
 handle_info({'DOWN', _, process, _, _}, S) ->
     {noreply, S};
 handle_info(_, S) ->
     {noreply, S}.
+
+-doc "The state as a crash report or `sys:get_state` shows it: no keys, no endpoints.".
+-spec format_status(map()) -> map().
+format_status(#{state := #{subs := Subs} = S} = Status) when is_list(Subs) ->
+    Status#{state := S#{keys := redacted, subs := length(Subs)}};
+format_status(Status) ->
+    Status.
 
 deliver(#{endpoint := E, p256dh := Ua, auth := Auth}, Body, Keys) ->
     Host = host(E),

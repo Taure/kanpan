@@ -25,8 +25,12 @@ on the remote listener only.
     push_key/1,
     push/1,
     push_test/1,
-    pair/1
+    pair/1,
+    devices/1,
+    unlink/1
 ]).
+
+-include_lib("kernel/include/logger.hrl").
 
 -define(MAX_BODY, 65536).
 
@@ -178,6 +182,45 @@ pair(Req) ->
             end;
         (_) ->
             fail(400, ~"a code is needed")
+    end).
+
+-spec devices(cowboy_req:req()) -> tuple().
+devices(#{method := ~"POST"} = Req) ->
+    operator(Req, fun() ->
+        with_body(Req, fun
+            (#{~"name" := Name}) when is_binary(Name) ->
+                case {kanpan_remote:url(), kanpan_remote:code(Name)} of
+                    {{ok, Url}, {ok, <<A:4/binary, B:4/binary>>}} ->
+                        {json, 201, #{}, #{url => Url, code => <<A/binary, "-", B/binary>>}};
+                    {{error, E}, _} ->
+                        fail(400, E);
+                    {_, {error, E}} ->
+                        fail(400, E)
+                end;
+            (_) ->
+                fail(400, ~"a name is needed")
+        end)
+    end);
+devices(Req) ->
+    operator(Req, fun() ->
+        Url =
+            case kanpan_remote:url() of
+                {ok, U} -> U;
+                {error, _} -> null
+            end,
+        {json, 200, #{}, #{devices => kanpan_config:devices(), url => Url}}
+    end).
+
+-spec unlink(cowboy_req:req()) -> tuple().
+unlink(#{bindings := #{~"name" := Name}} = Req) when is_binary(Name) ->
+    operator(Req, fun() ->
+        case kanpan_config:unlink(Name) of
+            ok ->
+                ?LOG_NOTICE(#{msg => ~"device unlinked", device => Name}),
+                done(ok);
+            {error, _} ->
+                fail(404, ~"no such device")
+        end
     end).
 
 device(#{auth_data := #{device := D}}) when is_binary(D) -> D;

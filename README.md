@@ -54,18 +54,18 @@ certificate for that name (an ACME DNS-01 challenge works, since nothing
 has to be reachable from outside). Put them in `remote.json` in kanpan's
 directory:
 
-    {"ip": "100.82.239.217", "port": 4443, "host": "kanpan.example.com",
+    {"interface": "wt0", "ip": "100.82.239.217", "port": 4443,
+     "host": "kanpan.example.com",
      "cert": "/home/you/.lego/certificates/kanpan.example.com.crt",
      "key": "/home/you/.lego/certificates/kanpan.example.com.key"}
 
-The key file must not be readable by others. kanpan starts the listener
-once the address is up, checking every 30 seconds. Then pair the phone:
-
-    kanpan pair phone
-
-Open the printed URL on the phone, enter the code, add the page to the home
-screen, open it from there and tap **notify**. `kanpan devices` lists paired
-devices, and `kanpan unlink phone` cuts one off. See
+The address must be on that interface, and the key file must not be
+readable by others. kanpan starts the listener once the address is up,
+checking every 30 seconds. Then pair the phone from the deck: **Log**,
+**Devices**, **Pair a phone**. Open the URL it shows on the phone, enter the
+code, add the page to the home screen, open it from there and tap
+**notify**. Unlink a device on the deck, or with `kanpan unlink NAME`;
+`kanpan devices` lists them. See
 [ADR 0005](docs/adr/0005-the-deck-on-a-phone.md).
 
 ## For agents

@@ -9,9 +9,8 @@ from kanpan's directory (`KANPAN_DIR`, default the user data dir).
 with the token in the URL fragment, which a browser never sends to the
 server. The old link stops working.
 
-`kanpan pair NAME` pairs a phone: it prints the remote URL from
-`remote.json` and a code that the phone enters there within ten minutes.
-`kanpan devices` lists the paired devices, `kanpan unlink NAME` forgets one.
+`kanpan devices` lists the phones paired from the deck, `kanpan unlink NAME`
+forgets one. A new link leaves them paired, and says so.
 
 Exit status: 0 on an answer or success, 2 when the card was dismissed or
 withdrawn, 3 when a wait ran out, 1 on any error.
@@ -28,7 +27,6 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan charter --session N PURPOSE\n"
     "       kanpan fleet\n"
     "       kanpan link\n"
-    "       kanpan pair NAME\n"
     "       kanpan devices\n"
     "       kanpan unlink NAME\n"
 ).
@@ -81,8 +79,6 @@ parse([~"fleet"]) ->
     {ok, fleet};
 parse([~"link"]) ->
     {ok, link};
-parse([~"pair", Name]) ->
-    {ok, {pair, Name}};
 parse([~"devices"]) ->
     {ok, devices};
 parse([~"unlink", Name]) ->
@@ -201,29 +197,17 @@ run(fleet) ->
 run(link) ->
     _ = dir(),
     say([url(), ~"/#t=", kanpan_config:mint(), $\n]),
+    case kanpan_config:devices() of
+        [] ->
+            ok;
+        Ds ->
+            io:put_chars(standard_error, [
+                ~"still paired, until kanpan unlink NAME: ",
+                [[D, $\s] || D <- Ds],
+                $\n
+            ])
+    end,
     0;
-run({pair, Name}) ->
-    _ = dir(),
-    case kanpan_remote:url() of
-        {ok, Url} ->
-            case kanpan_config:pair(Name) of
-                {ok, <<A:4/binary, B:4/binary>>} ->
-                    say([
-                        ~"On the phone, open ",
-                        Url,
-                        ~" and enter ",
-                        A,
-                        $-,
-                        B,
-                        ~" within ten minutes.\n"
-                    ]),
-                    0;
-                {error, E} ->
-                    fail(E)
-            end;
-        {error, E} ->
-            fail(E)
-    end;
 run(devices) ->
     _ = dir(),
     [say([D, $\n]) || D <- kanpan_config:devices()],

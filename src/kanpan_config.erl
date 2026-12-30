@@ -7,11 +7,9 @@ There are two tokens. The operator's opens the deck and can pick, spawn and
 retire. An agent's can ask, read its own cards and propose a spawn or a
 retirement, which the operator then decides. An agent never picks a card.
 
-A phone holds a device token of its own, with the operator's rights. It
-gets it by pairing: `kanpan pair NAME` leaves a one-use code that lasts ten
-minutes and dies after five wrong tries, and the phone trades the code for
-its token over the mesh. Only hashes are kept, one file per device under
-`devices/`; `kanpan unlink NAME` deletes it.
+A phone holds a device token of its own, with the operator's rights, which
+it gets by pairing (`kanpan_remote`). Only hashes are kept, one file per
+device under `devices/`; unlinking deletes it.
 
 Agents run as the operator's user, so nothing on disk is out of their
 reach: the operator token is kept only as a hash, and a sandbox that keeps
@@ -26,8 +24,7 @@ split hold (docs/adr/0002).
     check/2,
     device/1,
     devices/0,
-    pair/1,
-    paired/2,
+    enrol/1,
     unlink/1,
     name/1,
     keep/2,
@@ -45,9 +42,6 @@ split hold (docs/adr/0002).
 -export_type([role/0]).
 
 -type role() :: operator | agent.
-
--define(PAIR_SECONDS, 600).
--define(PAIR_TRIES, 5).
 
 -spec dir() -> binary().
 dir() ->
@@ -186,94 +180,21 @@ name(_) ->
     false.
 
 -doc """
-A new pairing code for the device `Name`, replacing any code not yet used:
-eight letters and digits, kept only as a hash, with when it dies and how
-many wrong tries are left.
+A new token for the device `Name`, whose hash replaces that device's old
+one. `kanpan_remote` calls it once a pairing code checks out.
 """.
--spec pair(binary()) -> {ok, binary()} | {error, binary()}.
-pair(Name) ->
+-spec enrol(binary()) -> {ok, binary()} | {error, binary()}.
+enrol(Name) ->
     case name(Name) of
-        false ->
-            {error, ~"a device name is 1 to 32 of a-z, 0-9 and -"};
         true ->
-            Code = code(),
-            Pending = #{
-                name => Name,
-                hash => hex(Code),
-                until => erlang:system_time(second) + ?PAIR_SECONDS,
-                tries => ?PAIR_TRIES
-            },
-            _ = write(pairing(), json:encode(Pending)),
-            {ok, Code}
-    end.
-
--define(ALPHABET, ~"ABCDEFGHJKLMNPQRSTUVWXYZ23456789").
-
-code() ->
-    <<<<(binary:at(?ALPHABET, B rem 32))>> || <<B>> <= crypto:strong_rand_bytes(8)>>.
-
-pairing() ->
-    filename:join(dir(), ~"pairing.json").
-
--doc """
-The device token for a pairing code given at `Now` (seconds): a new device
-token for the name the code was made for, whose hash replaces that device's
-old one. A wrong code costs a try; the fifth wrong try, a used code and an
-old one leave no code at all. Call it from one process only.
-""".
--spec paired(binary(), integer()) -> {ok, binary(), binary()} | error.
-paired(Given, Now) when is_binary(Given) ->
-    Code = string:uppercase(binary:replace(Given, [~"-", ~" "], ~"", [global])),
-    case pending() of
-        {ok, #{~"name" := Name, ~"hash" := Hash, ~"until" := Until, ~"tries" := Tries} = P} when
-            is_binary(Name),
-            is_binary(Hash),
-            is_integer(Until),
-            is_integer(Tries),
-            Now < Until,
-            Tries > 0
-        ->
-            case is_binary(Code) andalso crypto:hash_equals(Hash, hex(Code)) of
-                true ->
-                    ok = forget_pairing(),
-                    Token = fresh(),
-                    ok = filelib:ensure_path(filename:join(dir(), ~"devices")),
-                    ok = file:change_mode(filename:join(dir(), ~"devices"), 8#700),
-                    _ = write(
-                        filename:join([dir(), ~"devices", <<Name/binary, ".sha256">>]), hex(Token)
-                    ),
-                    {ok, Name, Token};
-                false when Tries > 1 ->
-                    _ = write(pairing(), json:encode(P#{~"tries" := Tries - 1})),
-                    error;
-                false ->
-                    ok = forget_pairing(),
-                    error
-            end;
-        {ok, _} ->
-            ok = forget_pairing(),
-            error;
-        none ->
-            error
-    end;
-paired(_, _) ->
-    error.
-
-pending() ->
-    case file:read_file(pairing()) of
-        {ok, Bin} ->
-            case kanpan_json:decode(Bin) of
-                {ok, #{} = P} -> {ok, P};
-                _ -> {ok, #{}}
-            end;
-        {error, _} ->
-            none
-    end.
-
-forget_pairing() ->
-    case file:delete(pairing()) of
-        ok -> ok;
-        {error, enoent} -> ok
+            Token = fresh(),
+            Dir = filename:join(dir(), ~"devices"),
+            ok = filelib:ensure_path(Dir),
+            ok = file:change_mode(Dir, 8#700),
+            _ = write(filename:join(Dir, <<Name/binary, ".sha256">>), hex(Token)),
+            {ok, Token};
+        false ->
+            {error, ~"a device name is 1 to 32 of a-z, 0-9 and -"}
     end.
 
 -doc "Forget the device `Name`: its token stops working.".

@@ -5,6 +5,7 @@
 conf(Over) ->
     maps:merge(
         #{
+            ~"interface" => ~"wt0",
             ~"ip" => ~"100.82.239.217",
             ~"port" => 4443,
             ~"host" => ~"kanpan.example.com",
@@ -18,6 +19,7 @@ config_test_() ->
     [
         ?_assertEqual(
             {ok, #{
+                interface => "wt0",
                 ip => {100, 82, 239, 217},
                 port => 4443,
                 host => ~"kanpan.example.com",
@@ -42,12 +44,17 @@ config_test_() ->
         ?_assertMatch({error, _}, kanpan_remote:config(conf(#{~"host" => ~"a..example.com"}))),
         ?_assertMatch({error, _}, kanpan_remote:config(conf(#{~"cert" => ~"cert.pem"}))),
         ?_assertMatch({error, _}, kanpan_remote:config(conf(#{~"key" => ~"/etc/../key.pem"}))),
-        ?_assertMatch({error, _}, kanpan_remote:config(maps:remove(~"key", conf(#{}))))
+        ?_assertMatch({error, _}, kanpan_remote:config(maps:remove(~"key", conf(#{})))),
+        ?_assertMatch({error, _}, kanpan_remote:config(maps:remove(~"interface", conf(#{})))),
+        ?_assertMatch({error, _}, kanpan_remote:config(conf(#{~"interface" => ~""}))),
+        ?_assertMatch({error, _}, kanpan_remote:config(conf(#{~"interface" => ~"wt0/../x"})))
     ].
 
 at_test() ->
-    ?assertEqual(none, kanpan_remote:at(4443)),
-    application:set_env(kanpan, remote, #{host => ~"kanpan.example.com", port => 4443}),
-    ?assertEqual({ok, ~"kanpan.example.com"}, kanpan_remote:at(4443)),
-    ?assertEqual(none, kanpan_remote:at(4070)),
+    Ip = {100, 82, 239, 217},
+    ?assertEqual(none, kanpan_remote:at(Ip, 4443)),
+    application:set_env(kanpan, remote, #{ip => Ip, host => ~"kanpan.example.com", port => 4443}),
+    ?assertEqual({ok, ~"kanpan.example.com"}, kanpan_remote:at(Ip, 4443)),
+    ?assertEqual(none, kanpan_remote:at(Ip, 4070)),
+    ?assertEqual(none, kanpan_remote:at({127, 0, 0, 1}, 4443)),
     application:unset_env(kanpan, remote).

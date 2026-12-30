@@ -68,7 +68,10 @@ them does the act:
 | POST | `/push` | operator | Body: `PushSubscription.toJSON()`. Only Apple, Google, Mozilla and Microsoft push services; at most eight. |
 | DELETE | `/push` | operator | Body: `{"endpoint"}`. |
 | POST | `/push/test` | operator | Push the current count now. |
-| POST | `/pair` (not under `/api`) | no token, remote listener only | Body: `{"code"}` from `kanpan pair NAME`. Answers `{"device", "token"}`, or 403. |
+| GET | `/devices` | operator | `{"devices", "url"}`: paired devices, and the remote URL or null. |
+| POST | `/devices` | operator | Body: `{"name"}`. A pairing code for it: `{"url", "code"}`, 201. |
+| DELETE | `/devices/:name` | operator | Unlink: the device's token stops working. |
+| POST | `/pair` (not under `/api`) | no token, remote listener only | Body: `{"code"}`. Answers `{"device", "token"}`, or 403. |
 
 A push payload is `{"open": N}`, encrypted for the subscription.
 

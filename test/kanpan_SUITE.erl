@@ -243,30 +243,52 @@ push(_Config) ->
 
 remote(_Config) ->
     {404, _} = request(post, "/pair", [], {"application/json", ~"{\"code\":\"x\"}"}),
-    application:set_env(kanpan, remote, #{host => ~"kanpan.test", port => ?PORT}),
+    {403, _} = post(agent, "/api/devices", #{name => ~"phone"}),
+    {400, _} = post(operator, "/api/devices", #{name => ~"phone"}),
+    ok = file:write_file(
+        filename:join(kanpan_config:dir(), "remote.json"),
+        json:encode(#{
+            interface => ~"lo",
+            ip => ~"100.64.0.1",
+            port => 4444,
+            host => ~"kanpan.test",
+            cert => ~"/nonexistent/cert.pem",
+            key => ~"/nonexistent/key.pem"
+        })
+    ),
+    {400, _} = post(operator, "/api/devices", #{name => ~"Bad"}),
+    {201, #{~"url" := ~"https://kanpan.test:4444", ~"code" := Code}} =
+        post(operator, "/api/devices", #{name => ~"phone"}),
+    {200, #{~"devices" := [], ~"url" := ~"https://kanpan.test:4444"}} =
+        get(operator, "/api/devices"),
+    application:set_env(kanpan, remote, #{
+        ip => {127, 0, 0, 1}, host => ~"kanpan.test", port => ?PORT
+    }),
     Here = {"host", "kanpan.test:" ++ integer_to_list(?PORT)},
     Origin = {"origin", "https://kanpan.test:" ++ integer_to_list(?PORT)},
     {421, _} = get(operator, "/api/state"),
     {401, _} = request(get, "/api/state", [auth(agent), Here], none),
     {200, _} = request(get, "/api/state", [auth(operator), Here], none),
-    Pair = fun(Code, Headers) ->
-        request(post, "/pair", Headers, {"application/json", json:encode(#{code => Code})})
+    Pair = fun(C, Headers) ->
+        request(post, "/pair", Headers, {"application/json", json:encode(#{code => C})})
     end,
     {415, _} = Pair(~"x", [Here, {"origin", "http://kanpan.test:" ++ integer_to_list(?PORT)}]),
-    {403, _} = Pair(~"ABCDEFGH", [Here, Origin]),
-    {ok, Code} = kanpan_config:pair(~"phone"),
-    {403, _} = Pair(~"AAAAAAAA", [Here, Origin]),
-    <<A:4/binary, B:4/binary>> = Code,
-    Typed = string:lowercase(<<A/binary, "-", B/binary>>),
-    {200, #{~"device" := ~"phone", ~"token" := Token}} = Pair(Typed, [Here, Origin]),
+    {403, _} = Pair(~"AAAA-AAAA", [Here, Origin]),
+    {200, #{~"device" := ~"phone", ~"token" := Token}} =
+        Pair(string:lowercase(Code), [Here, Origin]),
     {403, _} = Pair(Code, [Here, Origin]),
     Bearer = {"authorization", "Bearer " ++ binary_to_list(Token)},
     {200, _} = request(get, "/api/state", [Bearer, Here], none),
-    [~"phone"] = kanpan_config:devices(),
-    {ok, Code2} = kanpan_config:pair(~"tablet"),
+    {200, #{~"devices" := [~"phone"]}} = request(get, "/api/devices", [Bearer, Here], none),
+    {ok, Code2} = kanpan_remote:code(~"tablet"),
     [{403, _} = Pair(~"AAAAAAAA", [Here, Origin]) || _ <- lists:seq(1, 5)],
     {403, _} = Pair(Code2, [Here, Origin]),
-    ok = kanpan_config:unlink(~"phone"),
+    {404, _} = request(
+        delete, "/api/devices/tablet", [Bearer, Here, Origin], {"application/json", ~"{}"}
+    ),
+    {200, _} = request(
+        delete, "/api/devices/phone", [Bearer, Here, Origin], {"application/json", ~"{}"}
+    ),
     {401, _} = request(get, "/api/state", [Bearer, Here], none).
 
 headers(_Config) ->

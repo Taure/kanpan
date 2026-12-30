@@ -38,6 +38,8 @@ routes(_Environment) ->
                 {"/push/key", fun kanpan_api:push_key/1, #{methods => [get]}},
                 {"/push", fun kanpan_api:push/1, #{methods => [post, delete]}},
                 {"/push/test", fun kanpan_api:push_test/1, #{methods => [post]}},
+                {"/devices", fun kanpan_api:devices/1, #{methods => [get, post]}},
+                {"/devices/:name", fun kanpan_api:unlink/1, #{methods => [delete]}},
                 {"/cards", fun kanpan_api:ask/1, #{methods => [post]}},
                 {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
                 {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},

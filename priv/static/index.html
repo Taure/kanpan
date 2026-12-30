@@ -53,6 +53,17 @@
   </section>
 
   <section id="tab-log" class="tab">
+    <details id="devices" class="panel">
+      <summary>Devices <span class="count" id="n-devices"></span></summary>
+      <div id="device-list"></div>
+      <form id="device-form" autocomplete="off">
+        <div class="row">
+          <label>Name <input name="name" required maxlength="32" pattern="[a-z0-9][a-z0-9\-]*" placeholder="phone"></label>
+          <button type="submit" class="primary">Pair a phone</button>
+        </div>
+        <span class="hint" id="device-msg"></span>
+      </form>
+    </details>
     <div id="stats"></div>
     <div id="recent"></div>
   </section>
@@ -64,7 +75,7 @@
     </div>
     <form id="pair-form" class="panel hidden" autocomplete="off">
       <h2>Pair this device</h2>
-      <p>Run <code>kanpan pair NAME</code> on the computer and enter the code it prints.</p>
+      <p>On the deck at your desk, open <b>Log</b>, pair a phone under <b>Devices</b>, and enter the code it shows.</p>
       <label>Code <input name="code" required maxlength="9" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH"></label>
       <button type="submit" class="primary">Pair</button>
       <span class="hint" id="pair-msg"></span>

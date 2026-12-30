@@ -58,16 +58,26 @@ keys() ->
 
 bin(B) when is_binary(B) -> B.
 
--doc "The scheme, host and port of a URL, as a VAPID audience is written.".
+-doc """
+The origin of an `https` URL as a VAPID audience is written: scheme and
+host in lower case, and a port only when it is not 443.
+""".
 -spec origin(binary()) -> binary().
 origin(Url) ->
     case uri_string:parse(Url) of
-        #{scheme := Scheme, host := Host, port := Port} when
-            is_binary(Scheme), is_binary(Host), is_integer(Port)
-        ->
-            <<Scheme/binary, "://", Host/binary, ":", (integer_to_binary(Port))/binary>>;
-        #{scheme := Scheme, host := Host} when is_binary(Scheme), is_binary(Host) ->
-            <<Scheme/binary, "://", Host/binary>>
+        #{host := Host} = U when is_binary(Host) ->
+            Lower = lower(Host),
+            case maps:get(port, U, 443) of
+                443 ->
+                    <<"https://", Lower/binary>>;
+                P when is_integer(P) ->
+                    <<"https://", Lower/binary, ":", (integer_to_binary(P))/binary>>
+            end
+    end.
+
+lower(B) ->
+    case string:lowercase(B) of
+        L when is_binary(L) -> L
     end.
 
 -spec b64(iodata()) -> binary().

@@ -55,28 +55,45 @@ device(Token) ->
         none -> none
     end.
 
+%% Which listener took the request decides the rules: the remote one by its
+%% address and port, loopback by its address. Any other is refused, so a
+%% listener kanpan no longer knows as remote never gets the loopback rules.
 place(Req) ->
     Host = authority(Req),
-    {_, Port} = cowboy_req:sock(Req),
-    {Hosts, Origins, Remote} =
-        case kanpan_remote:at(Port) of
-            {ok, R} ->
+    {Local, Port} = cowboy_req:sock(Req),
+    Rules =
+        case {kanpan_remote:at(Local, Port), loopback(Local)} of
+            {{ok, R}, _} ->
                 Here = <<R/binary, ":", (integer_to_binary(Port))/binary>>,
                 {[Here], [<<"https://", Here/binary>>], true};
-            none ->
-                {hosts(Port), [<<"http://", Host/binary>>, <<"https://", Host/binary>>], false}
+            {none, true} ->
+                {hosts(Port), [<<"http://", Host/binary>>, <<"https://", Host/binary>>], false};
+            {none, false} ->
+                unknown
         end,
-    case lists:member(Host, Hosts) of
-        false ->
-            refuse(421, ~"unknown host");
-        true ->
-            case body_ok(Req, Origins) of
+    case Rules of
+        unknown ->
+            refuse(421, ~"unknown listener");
+        {Hosts, Origins, Remote} ->
+            case lists:member(Host, Hosts) of
                 false ->
-                    refuse(415, ~"a request with a body must be application/json from this origin");
+                    refuse(421, ~"unknown host");
                 true ->
-                    {ok, Remote}
+                    case body_ok(Req, Origins) of
+                        false ->
+                            refuse(
+                                415,
+                                ~"a request with a body must be application/json from this origin"
+                            );
+                        true ->
+                            {ok, Remote}
+                    end
             end
     end.
+
+loopback({127, _, _, _}) -> true;
+loopback({0, 0, 0, 0, 0, 0, 0, 1}) -> true;
+loopback(_) -> false.
 
 %% The host and port the request names: the Host header in HTTP/1.1, the
 %% :authority pseudo-header in HTTP/2, as Cowboy parsed them.

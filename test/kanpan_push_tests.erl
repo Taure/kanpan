@@ -20,6 +20,7 @@ allowed_test_() ->
         ~"https://notify.windows.com/x",
         ~"https://evilnotify.windows.com/x",
         ~"https://127.0.0.1/x",
+        ~"https://a%2Eevil.notify.windows.com/x",
         ~"not a url"
     ],
     [?_assert(kanpan_push:allowed(U)) || U <- Yes] ++

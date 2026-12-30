@@ -60,7 +60,7 @@
     state.tab = name;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name || (name === "nologin" && t.id === "nologin")));
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
-    if (name === "log") loadStats();
+    if (name === "log") { loadStats(); loadDevices(); }
   }
 
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -171,7 +171,7 @@
   }
   if (state.token) bell();
 
-  // Pairing, on the remote address: a code from `kanpan pair NAME` for this device's own token.
+  // Pairing, on the remote address: a code made on the deck, for this device's own token.
   async function pair(e) {
     e.preventDefault();
     const code = new FormData(e.target).get("code");
@@ -460,6 +460,39 @@
   }
 
   // Read when the Log tab opens, never on the live loop: it reads the whole journal.
+  // Devices: phones paired over the mesh, each with the operator's rights until unlinked.
+  async function loadDevices() {
+    const list = $("device-list");
+    try {
+      const { devices, url } = await api("GET", "/api/devices");
+      $("n-devices").textContent = devices.length ? String(devices.length) : "";
+      list.replaceChildren(...devices.map((d) => {
+        const unlink = el("button", { class: "danger" }, el("span", { class: "fill" }), el("span", {}, "Hold to unlink"));
+        hold(unlink, async () => {
+          try { await api("DELETE", "/api/devices/" + encodeURIComponent(d), {}); toast(d + " unlinked"); }
+          catch (e) { toast(e.message); }
+          loadDevices();
+        });
+        return el("div", { class: "session" }, el("div", { class: "head" }, el("span", { class: "title" }, d)), el("div", { class: "acts" }, unlink));
+      }));
+      $("device-form").classList.toggle("hidden", !url);
+      if (!url) $("device-msg").textContent = "Set remote.json to pair a phone (see the README).";
+    } catch (e) {
+      list.replaceChildren(el("div", { class: "warn" }, e.message));
+    }
+  }
+
+  $("device-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = $("device-msg");
+    try {
+      const { url, code } = await api("POST", "/api/devices", { name: new FormData(e.target).get("name") });
+      msg.textContent = "On the phone, open " + url + " and enter " + code + " within ten minutes.";
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+  });
+
   async function loadStats() {
     const box = $("stats");
     try {
