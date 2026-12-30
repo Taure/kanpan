@@ -59,14 +59,23 @@ cut(Text, Max) ->
     end.
 
 %% A count of the checks that passed, and every one that did not.
+%% `shikisha flow show` prints the file's tabs as spaces: a line is the
+%% state, the name, and the link to the run.
 checks(Text) ->
-    Lines = [
-        binary:split(L, ~"\t", [global])
-     || L <- binary:split(Text, ~"\n", [global]), L =/= <<>>
-    ],
-    Passed = length([ok || [~"pass" | _] <- Lines]),
-    Other = [[~"\n", State, ~" ", Name] || [State, Name | _] <- Lines, State =/= ~"pass"],
+    Lines = [check(L) || L <- binary:split(Text, ~"\n", [global]), L =/= <<>>],
+    Passed = length([ok || {~"pass", _} <- Lines]),
+    Other = [[~"\n", State, ~" ", Name] || {State, Name} <- Lines, State =/= ~"pass"],
     iolist_to_binary([integer_to_binary(Passed), ~" passed", Other]).
+
+check(Line) ->
+    case
+        re:run(Line, ~"^(\\S+)\\s+(.*?)(?:\\s+https?://\\S+)?\\s*$", [
+            dollar_endonly, {capture, all_but_first, binary}
+        ])
+    of
+        {match, [State, Name]} when is_binary(State), is_binary(Name) -> {State, Name};
+        _ -> {Line, <<>>}
+    end.
 
 verdict(Text) ->
     case
