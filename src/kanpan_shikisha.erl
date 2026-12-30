@@ -11,7 +11,7 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
 `SHIKISHA_SOCKET` for it, so that kanpan can drive a daemon of its own.
 """.
 
--export([sessions/0, flows/0, show/1]).
+-export([sessions/0, flows/0, show/1, file/2]).
 -export([new/1, send/2, title/2, close/1, allow/2, deny/3]).
 -export([approve/1, reject/2, back/2, merge/1, hold/1, conduct/1]).
 -export([program/0, parse_sessions/1, parse_flows/1, run/2]).
@@ -54,6 +54,8 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
 
 -define(MAX_OUT, 1048576).
 -define(TIMEOUT, 15000).
+%% A gate card reads up to four files while the fleet polls.
+-define(FILE_TIMEOUT, 5000).
 
 -spec sessions() -> {ok, [session()]} | {error, binary()}.
 sessions() ->
@@ -73,6 +75,11 @@ flows() ->
 -spec show(pos_integer()) -> {ok, binary()} | {error, binary()}.
 show(Id) ->
     run([~"show", integer_to_binary(Id)], ?TIMEOUT).
+
+-doc "A file a flow has read or written, as `shikisha flow show` prints it.".
+-spec file(pos_integer(), kanpan_gate:file()) -> {ok, binary()} | {error, binary()}.
+file(Flow, File) ->
+    run([~"flow", ~"show", integer_to_binary(Flow), kanpan_gate:name(File)], ?FILE_TIMEOUT).
 
 -doc "Open a session without a prompt; the caller sends the first one once it knows the id.".
 -spec new(#{agent := binary(), model := binary() | undefined, dir := binary()}) ->

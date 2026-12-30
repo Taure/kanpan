@@ -27,6 +27,7 @@ on the remote listener only.
     new/1,
     retire/1,
     send/1,
+    flow_file/1,
     charter/1,
     push_key/1,
     push/1,
@@ -262,6 +263,24 @@ send(#{bindings := #{~"id" := Sid}} = Req) ->
                 (#{~"text" := Text}) when is_binary(Text) -> done(kanpan_fleet:send(N, Text));
                 (_) -> fail(400, ~"text is required")
             end)
+        end)
+    end).
+
+-spec flow_file(cowboy_req:req()) -> tuple().
+flow_file(#{bindings := #{~"id" := Fid, ~"name" := Name}} = Req) ->
+    operator(Req, fun() ->
+        session(Fid, fun(N) ->
+            case kanpan_gate:named(Name) of
+                {ok, File} ->
+                    case kanpan_shikisha:file(N, File) of
+                        {ok, Text} ->
+                            {json, 200, #{}, #{name => Name, text => kanpan_gate:readable(Text)}};
+                        {error, _} ->
+                            fail(404, ~"the flow has no such file")
+                    end;
+                error ->
+                    fail(404, ~"no such file")
+            end
         end)
     end).
 

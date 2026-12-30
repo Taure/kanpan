@@ -294,6 +294,7 @@
     const root = el("article", { class: "card" + (c.risk === "high" ? " high" : ""), "data-id": c.id },
       meta, el("h3", {}, c.title),
       c.body ? el("div", { class: "body" }, c.body) : null,
+      contextView(c),
       (c.dissent || []).map((d) => el("div", { class: "dissent" }, el("strong", {}, d.who + ": "), d.says)));
     if (c.status === "pending") {
       root.append(pendingView(c));
@@ -303,6 +304,34 @@
     }
     return root;
   }
+
+  // What a gate card is about: its pull request, the files the flow wrote,
+  // read in full, and the goal the flow works for.
+  function contextView(c) {
+    const flow = c.act && c.act.do === "gate" ? c.act.flow : null;
+    const reads = flow ? (c.files || []).map((name) =>
+      el("button", { type: "button", onclick: () => readFile(flow, name) }, "Read " + name)) : [];
+    const pr = prLink(c.link);
+    const goal = c.thread ? (state.data.deck.threads || []).find((t) => t.id === c.thread) : null;
+    if (!pr && !reads.length && !c.thread) return null;
+    return el("div", { class: "context" },
+      pr ? el("span", { class: "pr" }, "Pull request ", pr) : null,
+      reads,
+      c.thread ? el("button", { type: "button", class: "goal", onclick: () => { showTab("talk"); showThread(c.thread); } },
+        "Goal: " + (goal ? goal.title : "open its thread")) : null);
+  }
+
+  async function readFile(flow, name) {
+    $("reader-title").textContent = "Flow " + flow + ", " + name;
+    $("reader-text").textContent = "Reading…";
+    $("reader").showModal();
+    try {
+      const f = await api("GET", "/api/flows/" + encodeURIComponent(flow) + "/files/" + encodeURIComponent(name));
+      $("reader-text").textContent = f.text;
+    } catch (err) { $("reader-text").textContent = err.message; }
+  }
+
+  $("reader-close").addEventListener("click", () => $("reader").close());
 
   function optionsView(c) {
     if (!c.options.length) {
@@ -411,7 +440,7 @@
   }
 
   document.addEventListener("keydown", (e) => {
-    if (state.tab !== "deck" || !state.data) return;
+    if (state.tab !== "deck" || !state.data || $("reader").open) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       if (e.key === "Escape") e.target.blur();
       return;
@@ -656,8 +685,10 @@
     const parts = ["goal", started.length + (started.length === 1 ? " flow" : " flows")];
     const merged = count((f) => f.reason === "merged");
     const gated = count((f) => f.state === "at_gate");
+    const waiting = waits(t).length;
     if (merged) parts.push(merged + " merged");
     if (gated) parts.push(gated + " at the gate");
+    if (waiting) parts.push(waiting + " for you to decide");
     parts.push("$" + cost.toFixed(2), ago(lastAt(t)));
     return parts.join(" · ");
   }
@@ -684,12 +715,12 @@
       if (talk.id !== id) return;
       talk.count = t.count;
       $("talk-title").textContent = t.title;
-      $("talk-meta").replaceChildren(
+      $("talk-meta").replaceChildren(...[
         el("span", { class: "chip" }, "from " + who(t.from)),
         t.to ? el("span", { class: "chip" }, "to session " + t.to) : null,
         t.flow ? el("span", { class: "chip" }, "flow #" + t.flow) : null,
         t.wake ? el("span", { class: "chip" }, "reviews daily at " + t.wake) : null,
-        el("span", { class: "chip" }, t.status));
+        el("span", { class: "chip" }, t.status)].filter(Boolean));
       renderWork(t);
       const box = $("talk-messages");
       const seenUpTo = talk.seen === id ? talk.upTo : Infinity;
@@ -729,11 +760,25 @@
   });
 
   // A goal's conductor and the flows its proposals started.
+  // The cards on the deck from the flows of a goal.
+  function waits(t) {
+    return ((state.data && state.data.deck.cards) || []).filter((c) => c.thread === t.id);
+  }
+
   function renderWork(t) {
     const panel = $("talk-goal");
     panel.classList.toggle("hidden", !t.goal);
     if (!t.goal) return;
     $("talk-done").textContent = t.goal;
+    const cards = state.data.deck.cards;
+    const mineWait = waits(t);
+    $("talk-waits-wrap").classList.toggle("hidden", !mineWait.length);
+    $("talk-waits").replaceChildren(...mineWait.map((c) => {
+      const before = cards.indexOf(c);
+      return el("div", { class: "session waits", onclick: () => showTab("deck") },
+        el("div", { class: "head" }, el("span", { class: "title" }, c.title)),
+        el("div", { class: "sub" }, before === 0 ? "on top of the deck" : before + (before === 1 ? " card" : " cards") + " before it on the deck"));
+    }));
     const mine = work(t);
     const box = $("talk-work");
     box.replaceChildren();

@@ -67,6 +67,10 @@
       <div id="talk-goal" class="panel hidden">
         <div class="label">Done when</div>
         <div id="talk-done" class="text"></div>
+        <div id="talk-waits-wrap" class="hidden">
+          <div class="label">For you to decide</div>
+          <div id="talk-waits"></div>
+        </div>
         <div class="label">Work</div>
         <div id="talk-work"></div>
       </div>
@@ -142,6 +146,13 @@
   </section>
 </main>
 
+<dialog id="reader">
+  <div class="reader-head">
+    <strong id="reader-title"></strong>
+    <button type="button" id="reader-close" class="link">Close</button>
+  </div>
+  <pre id="reader-text"></pre>
+</dialog>
 <div id="toast" class="toast hidden" role="status"></div>
 <script src="/assets/app.js"></script>
 </body>

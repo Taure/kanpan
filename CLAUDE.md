@@ -24,6 +24,9 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   of each act are fixed here.
 - `kanpan_fleet`: polls `shikisha ls` and `flows`, opens and withdraws cards
   for permission requests, gates and the reaper, spawns and retires.
+- `kanpan_gate`: pure. What a gate card shows of its flow (ADR 0013): the
+  flow files it reads, cut to their shares, the names they go by, and the
+  pull request link.
 - `kanpan_shikisha`: runs the `shikisha` program by full path without a
   shell, bounded and timed, and parses its lines.
 - `kanpan_stats`: pure. What the operator's picks say per card kind, read
@@ -81,6 +84,12 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   only by the fleet, once, from the session `shikisha flows` names for a
   `conduct` flow with the goal's flow id and directory. Keep `goal`
   passing.
+- A gate card (ADR 0013) shows its flow's files read with
+  `shikisha flow show`, by a name only `kanpan_gate:name/1` makes. Its
+  `link` is a GitHub pull request and nothing else; `link`, `thread` and
+  `files` are kanpan's, never an agent's. Only the operator reads a whole
+  file. Keep `named_refuses_test_`, `pull_test`, `gate` and
+  `agent_cannot_pick` passing.
 - A goal's wake (ADR 0012) is set only by the operator, only on a goal,
   and wakes its conductor with the fixed text of `kanpan_goal:review/0`,
   as the operator's message to the goal's own `to`. Keep `wake_test` and

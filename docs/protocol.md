@@ -32,6 +32,7 @@ A card:
      "body": "...", "options": ["Yes", "No"], "recommend": 1, "dissent": [],
      "risk": "normal", "status": "open", "choice": null, "note": "",
      "deliver_at": null, "delivery": null, "key": null,
+     "link": null, "thread": null, "files": [],
      "act": {"type": "reply", "session": 57}, "created": 1767052800000}
 
 `status` is one of `open`, `pending` (picked, in its grace period),
@@ -47,7 +48,11 @@ about went away). `later` keeps a card open and moves it to the back.
 | POST | `/cards/:id/later` | operator | To the back of the queue. |
 | POST | `/cards/:id/dismiss` | operator | Closed without an answer. |
 
-An agent cannot set `act` or `key`; the cards kanpan opens itself
+A gate card (ADR 0013) carries its flow's files in its body, each cut to
+its share, names them in `files`, its pull request in `link` and, when a
+goal's conductor started the flow, the goal's thread in `thread`.
+
+An agent cannot set `act`, `key`, `link`, `thread` or `files`; the cards kanpan opens itself
 (permission requests, gates, spawns, retirements) carry one, and picking
 them does the act:
 
@@ -123,4 +128,5 @@ unlink devices, so unlinking a lost phone ends its access.
 | POST | `/fleet/:id/retire` | operator | Closes the session now. |
 | POST | `/fleet/:id/retire` | agent | Body: `from`, `reason`. Opens a retire card. |
 | POST | `/fleet/:id/send` | operator | Body: `text`. Sends it to the session. |
+| GET | `/flows/:id/files/:name` | operator | `{"name", "text"}`: a file of the flow as `shikisha flow show` prints it. `name` is `proposal.md` or `plan-N.md`, `report-N.md`, `review-N.md`, `checks-N.md`, `merge-N.md`; 404 for any other or a file the flow does not have. |
 | POST | `/fleet/:id/charter` | both | Body: `purpose`, `idle` (seconds). The operator sets it; an agent only where none is recorded. |
