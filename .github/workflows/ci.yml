@@ -1,0 +1,34 @@
+name: CI
+
+# Pull requests and the weekly run. A push to main runs the same checks in
+# release.yml, which then tags a release.
+on:
+  pull_request:
+    branches: [main]
+  # A weekly run catches a new OTP or ELP breaking the build when no commit
+  # would have triggered one.
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      version-file: '.tool-versions'
+      enable-ct: true
+      enable-coverage: true
+      enable-elp-lint: true
+      enable-elp-eqwalize: true
+      elp-eqwalize-scope: 'all'
+      enable-summary: true
