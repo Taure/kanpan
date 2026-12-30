@@ -441,18 +441,28 @@ permission_card(#{id := N, request := R, asks := Asks, title := Title}) ->
         end
     end.
 
+%% The turns are in the key: a conductor proposes again at the same round,
+%% and its turns hold still while it waits at the gate.
 gates(Flows) ->
     [
         {
-            iolist_to_binary([~"gate:", integer_to_binary(F), ~":", integer_to_binary(R)]),
+            iolist_to_binary([
+                ~"gate:",
+                integer_to_binary(F),
+                ~":",
+                integer_to_binary(R),
+                ~":",
+                integer_to_binary(T)
+            ]),
             gate_card(Flow)
         }
-     || #{id := F, round := R, state := ~"at_gate"} = Flow <- Flows
+     || #{id := F, round := R, turns := T, state := ~"at_gate"} = Flow <- Flows
     ].
 
 gate_card(#{
     id := F,
     round := Round,
+    turns := Turns,
     kind := Kind,
     reason := Reason,
     dir := Dir,
@@ -487,7 +497,7 @@ gate_card(#{
                 ~"kind" => ~"gate",
                 ~"risk" => ~"high"
             },
-            #{do => gate, flow => F, round => Round}
+            #{do => gate, flow => F, round => Round, turns => Turns}
         }
     end.
 

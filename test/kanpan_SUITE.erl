@@ -245,7 +245,29 @@ gate(Config) ->
         {acted, StaleId, ~"failed: the flow is no longer at the gate this card showed", []} -> ok
     after 5000 -> ct:fail(no_refusal)
     end,
-    1 = length(binary:matches(log(), ~"flow approve 20")).
+    1 = length(binary:matches(log(), ~"flow approve 20")),
+    %% A conductor proposes again at the same round: a new card, and the old
+    %% one's turns no longer match.
+    ok = file:write_file(
+        filename:join(Fake, "flows"),
+        ~"21\tat_gate\t1\tproposed\t/d\tvibe\tvibe\t/d/f\tconduct\t-\t-\t1\t0.00\t60\tsmall\tm\tm\t10\n"
+    ),
+    #{~"id" := First} = wait_card(fun(#{~"key" := K}) -> K =:= ~"gate:21:1:1" end),
+    {200, _} = post(operator, card(First, "pick"), #{choice => ~"Approve"}),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow approve 21") =/= nomatch end),
+    ok = file:write_file(
+        filename:join(Fake, "flows"),
+        ~"21\tat_gate\t1\tproposed\t/d\tvibe\tvibe\t/d/f\tconduct\t-\t-\t3\t0.00\t60\tsmall\tm\tm\t10\n"
+    ),
+    _ = wait_card(fun(#{~"key" := K}) -> K =:= ~"gate:21:1:3" end),
+    {ok, Old} = kanpan_card:act(#{~"do" => ~"gate", ~"flow" => 21, ~"round" => 1, ~"turns" => 1}),
+    {ok, #{id := OldId} = OldCard} = kanpan_card:new(#{~"title" => ~"Old proposal"}, Old, 0),
+    ok = kanpan_act:run(self(), OldCard#{choice := ~"Approve"}),
+    receive
+        {acted, OldId, ~"failed: the flow is no longer at the gate this card showed", []} -> ok
+    after 5000 -> ct:fail(no_refusal)
+    end,
+    1 = length(binary:matches(log(), ~"flow approve 21")).
 
 spawn(Config) ->
     Root = list_to_binary(?config(root, Config)),

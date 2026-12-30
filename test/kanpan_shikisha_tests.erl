@@ -35,6 +35,7 @@ flows_test() ->
                 reason := ~"merge_failed",
                 kind := ~"task",
                 pr := ~"https://x/pull/1",
+                turns := 3,
                 cost := 0.5
             }
         ],
