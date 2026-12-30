@@ -360,6 +360,7 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
                     maps:get(error, D) =/= undefined,
             D2 = told(Fs, sync(Sessions, Fs, Before, D1#{sessions := Sessions, flows := Fs})),
             route(Fs),
+            kanpan_goal:wake(),
             Changed andalso kanpan_feed:bump(),
             D2;
         {{error, Reason}, _} ->

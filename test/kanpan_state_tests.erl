@@ -165,6 +165,23 @@ routed_test() ->
     ?assertMatch({ok, #{to := undefined}}, kanpan_state:thread(~"t1", Shut)),
     ?assertEqual(S, run([opened_thread(~"t1", ~"operator", null), Routed#{~"to" => -1}, Routed])).
 
+%% A wake is the operator's message with `wake`: it records when the
+%% conductor was last woken.
+woke_test() ->
+    Opened = opened_thread(~"t1", ~"operator", 57),
+    Wake = #{
+        ~"type" => ~"thread.said",
+        ~"thread" => ~"t1",
+        ~"from" => ~"operator",
+        ~"text" => ~"Review",
+        ~"at" => 40,
+        ~"wake" => true
+    },
+    {ok, T} = kanpan_state:thread(~"t1", run([Opened, Wake])),
+    ?assertMatch(#{woke := 40, count := 2}, T),
+    {ok, Plain} = kanpan_state:thread(~"t1", run([Opened, maps:remove(~"wake", Wake)])),
+    ?assertMatch(#{woke := undefined}, Plain).
+
 threads_test() ->
     Opened = opened_thread(~"t1", ~"57", 57),
     Events = [

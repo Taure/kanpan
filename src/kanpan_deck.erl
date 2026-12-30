@@ -16,7 +16,7 @@ never reported are run again: delivery is at least once.
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
 -export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
 -export([thread_open/2, thread_say/3, thread_read/2, thread_close/3, thread/2, thread_await/3]).
--export([goals/0, thread_route/2]).
+-export([goals/0, thread_route/2, wakes/0, review/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -180,6 +180,23 @@ thread_await(Id, After, Ms) ->
 -spec goals() -> [{binary(), pos_integer(), binary()}].
 goals() ->
     call(goals).
+
+-doc "Goals with a wake whose conductor has a session: id, wake, when it last woke or opened.".
+-spec wakes() -> [{binary(), binary(), integer()}].
+wakes() ->
+    call(wakes).
+
+-doc """
+Wakes goal `Id`'s conductor for its review: `Text` goes into the thread as
+the operator's, since the operator set the wake, and to the conductor's
+session as the operator's messages do.
+""".
+-spec review(binary(), binary()) -> ok | {error, term()}.
+review(Id, Text) ->
+    case gen_server:call(?MODULE, {review, Id, Text}) of
+        ok -> ok;
+        {error, Reason} -> {error, Reason}
+    end.
 
 -doc """
 Sends goal `Id`'s messages to session `To`, the session the fleet read for
@@ -494,6 +511,44 @@ handle_call(goals, _From, #{state := S} = D) ->
             is_binary(Dir)
         ],
         D};
+handle_call(wakes, _From, #{state := S} = D) ->
+    {reply,
+        [
+            {Id, W, max(Opened, woke(Woke))}
+         || #{
+                id := Id,
+                status := open,
+                goal := G,
+                wake := W,
+                woke := Woke,
+                opened := Opened,
+                to := To
+            } <- kanpan_state:threads(S),
+            is_binary(G),
+            is_binary(W),
+            is_integer(To)
+        ],
+        D};
+handle_call({review, Id, Text}, _From, #{state := S} = D) when is_binary(Id), is_binary(Text) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{status := open, wake := W, to := To, count := C}} when
+            is_binary(W), is_integer(To)
+        ->
+            Event = #{
+                ~"type" => ~"thread.said",
+                ~"thread" => Id,
+                ~"n" => C + 1,
+                ~"from" => ~"operator",
+                ~"text" => Text,
+                ~"wake" => true
+            },
+            case append(Event, D) of
+                {ok, D1} -> {reply, ok, spoke(Id, C + 1, operator, D1)};
+                {error, _} = E -> {reply, E, D}
+            end;
+        _ ->
+            {reply, {error, ~"no goal to wake"}, D}
+    end;
 handle_call({thread_route, Id, To}, _From, #{state := S} = D) when
     is_binary(Id), is_integer(To), To > 0
 ->
@@ -758,6 +813,9 @@ spoke(Id, N, operator, #{state := S} = D) ->
             ok
     end,
     heard(Id, D).
+
+woke(undefined) -> 0;
+woke(At) -> At.
 
 opener(#{~"from" := F}, F) -> true;
 opener(_, _) -> false.

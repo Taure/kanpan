@@ -688,6 +688,7 @@
         el("span", { class: "chip" }, "from " + who(t.from)),
         t.to ? el("span", { class: "chip" }, "to session " + t.to) : null,
         t.flow ? el("span", { class: "chip" }, "flow #" + t.flow) : null,
+        t.wake ? el("span", { class: "chip" }, "reviews daily at " + t.wake) : null,
         el("span", { class: "chip" }, t.status));
       renderWork(t);
       const box = $("talk-messages");
@@ -752,6 +753,7 @@
     const f = e.target.elements;
     const body = { title: f.title.value.trim(), goal: f.goal.value.trim(), dir: f.dir.value.trim() };
     if (f.text.value.trim()) body.text = f.text.value.trim();
+    if (f.wake.value) body.wake = f.wake.value;
     $("goal-msg").textContent = "Starting the conductor…";
     try {
       const t = await api("POST", "/api/goals", body);

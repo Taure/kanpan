@@ -31,7 +31,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
   the agent's session. The operator can start a thread to any session.
 - **Goals.** Say what you want and what done means; kanpan opens a
   shikisha conductor for it and a thread to it. The goal shows the flows
-  the conductor's proposals started, and you steer it by talking.
+  the conductor's proposals started, and you steer it by talking. Give it
+  a daily review time and the conductor becomes a steward: each day it
+  reviews the repository and proposes the next piece of work.
 - **The fleet.** The Fleet tab shows what is at work, project by
   project: each goal with its conductor and the flows it started, the
   other flows, the sessions doing them, and what finished in the last
