@@ -20,6 +20,12 @@ The `kanpan` command talks to the deck at `KANPAN_URL` (default
 - Without `--wait` it prints the card id and returns; read the answer later
   with `kanpan card ID --wait 600`.
 
+If kanpan did not open your session (for example a Claude Code, Vibe or pi
+session you started by hand), leave `--from` out. You have no kanpan session,
+so `--reply-to` cannot be used: read the answer with `--wait` or
+`kanpan card ID --wait SECONDS`. If `kanpan fleet` fails the deck is down, so
+ask in your own chat instead.
+
 What it prints, and how it exits:
 
 | Exit | Output |
