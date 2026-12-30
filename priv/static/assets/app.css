@@ -142,3 +142,7 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
   font: inherit; font-size: 0.75em; font-weight: 500; letter-spacing: 0; cursor: pointer;
 }
 .bell.on { color: var(--accent); border-color: var(--accent); }
+.stats { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 13px; }
+.stats th, .stats td { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+.stats th:first-child, .stats td:first-child { text-align: left; }
+.stats th { color: var(--dim); font-weight: normal; }

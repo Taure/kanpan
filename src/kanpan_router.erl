@@ -25,6 +25,7 @@ routes(_Environment) ->
             routes => [
                 {"/state", fun kanpan_api:state/1, #{methods => [get]}},
                 {"/wait", fun kanpan_api:wait/1, #{methods => [get]}},
+                {"/stats", fun kanpan_api:stats/1, #{methods => [get]}},
                 {"/cards", fun kanpan_api:ask/1, #{methods => [post]}},
                 {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
                 {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},

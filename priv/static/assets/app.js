@@ -60,6 +60,7 @@
     state.tab = name;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name || (name === "nologin" && t.id === "nologin")));
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+    if (name === "log") loadStats();
   }
 
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -397,6 +398,27 @@
       list.append(el("div", { class: "recent" },
         el("div", { class: "t" }, c.title),
         el("div", { class: "s" }, c.status + (c.choice ? ": " + c.choice : "") + (c.delivery ? " · " + c.delivery : "") + " · " + ago(c.created)))));
+  }
+
+  // Read when the Log tab opens, never on the live loop: it reads the whole journal.
+  async function loadStats() {
+    const box = $("stats");
+    try {
+      const { kinds } = await api("GET", "/api/stats");
+      box.replaceChildren();
+      if (!kinds.length) return;
+      const head = ["kind", "opened", "decided", "median", "recommended", "under 2 s", "undone", "dismissed", "withdrawn"];
+      const pct = (n, of) => (of ? Math.round((100 * n) / of) + "%" : "");
+      const rows = kinds.map((k) => [
+        k.kind, k.opened, k.decided,
+        k.median_ms === null ? "" : dur(Math.round(k.median_ms / 1000)),
+        pct(k.recommended, k.decided), pct(k.quick, k.timed),
+        k.undone, k.dismissed, k.withdrawn,
+      ]);
+      box.append(el("table", { class: "stats" },
+        el("thead", {}, el("tr", {}, ...head.map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((v) => el("td", {}, v)))))));
+    } catch (err) { box.replaceChildren(el("p", { class: "hint" }, err.message)); }
   }
 
   function ago(ms) {
