@@ -27,7 +27,8 @@
     compaction/1,
     push/1,
     remote/1,
-    named/1
+    named/1,
+    voice/1
 ]).
 
 -define(PORT, 4079).
@@ -57,7 +58,8 @@ all() ->
         compaction,
         push,
         remote,
-        named
+        named,
+        voice
     ].
 
 init_per_suite(Config) ->
@@ -426,6 +428,84 @@ wire(Method, Path, Token) ->
     {ok, <<"HTTP/1.1 ", Code:3/binary, _/binary>>} = gen_tcp:recv(S, 0, 10000),
     ok = gen_tcp:close(S),
     binary_to_integer(Code).
+
+voice(_Config) ->
+    Dir = kanpan_config:dir(),
+    ok = filelib:ensure_path(Dir),
+    Fake = <<Dir/binary, "/fake-whisper">>,
+    Slow = <<Fake/binary, ".slow">>,
+    Broken = <<Fake/binary, ".fail">>,
+    Model = <<Dir/binary, "/model.bin">>,
+    Args = <<Dir/binary, "/whisper.args">>,
+    ok = file:write_file(Fake, [
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > ",
+        Args,
+        "\n[ -f ",
+        Fake,
+        ".slow ] && sleep 3\n[ -f ",
+        Fake,
+        ".fail ] && exit 2\n",
+        "printf ' Hej fr\\303\\245n laptopen.\\n\\n och mer\\n'\n"
+    ]),
+    ok = file:change_mode(Fake, 8#700),
+    ok = file:write_file(Model, ~"not a real model"),
+    Wav = base64:encode(wav(16000)),
+    {200, #{~"on" := false}} = get(operator, "/api/voice"),
+    {400, #{~"error" := Off}} = post(operator, "/api/voice", #{audio => Wav}),
+    {_, _} = binary:match(Off, ~"voice.json"),
+    Settings = <<Dir/binary, "/voice.json">>,
+    ok = file:write_file(Settings, json:encode(#{cli => ~"whisper", model => Model})),
+    {200, #{~"on" := false}} = get(operator, "/api/voice"),
+    ok = file:write_file(
+        Settings,
+        json:encode(#{
+            cli => Fake, model => Model, language => ~"sv"
+        })
+    ),
+    {200, #{~"on" := true}} = get(operator, "/api/voice"),
+    {403, _} = get(agent, "/api/voice"),
+    {403, _} = post(agent, "/api/voice", #{audio => Wav}),
+    {200, #{~"text" := ~"Hej från laptopen. och mer"}} = post(operator, "/api/voice", #{
+        audio => Wav
+    }),
+    {ok, Given} = file:read_file(Args),
+    [~"-m", _, ~"-f", File, ~"-l", ~"sv", ~"-nt", ~"-np", ~"-t", ~"8"] =
+        binary:split(Given, ~"\n", [global, trim]),
+    false = filelib:is_file(File),
+    {400, _} = post(operator, "/api/voice", #{audio => ~"!!!"}),
+    {400, _} = post(operator, "/api/voice", #{audio => base64:encode(~"RIFF0000WAVEnope")}),
+    {400, _} = post(operator, "/api/voice", #{}),
+    {413, _} = post(operator, "/api/voice", #{audio => binary:copy(~"A", 6000000)}),
+    {413, _} = post(operator, "/api/threads", #{title => ~"T", text => binary:copy(~"A", 70000)}),
+    ok = file:write_file(Slow, ~""),
+    Self = self(),
+    spawn_link(fun() ->
+        _ = inets:start(httpc, [{profile, voice}]),
+        put(profile, voice),
+        Self ! {first, post(operator, "/api/voice", #{audio => Wav})}
+    end),
+    timer:sleep(500),
+    {503, _} = post(operator, "/api/voice", #{audio => Wav}),
+    receive
+        {first, {200, _}} -> ok
+    after 10000 -> ct:fail(no_first)
+    end,
+    ok = file:delete(Slow),
+    ok = file:write_file(Broken, ~""),
+    {400, #{~"error" := ~"speech to text failed"}} = post(operator, "/api/voice", #{audio => Wav}),
+    {200, #{~"text" := ~"Hej från laptopen. och mer"}} =
+        (fun() ->
+            ok = file:delete(Broken),
+            post(operator, "/api/voice", #{audio => Wav})
+        end)(),
+    {ok, Log} = file:read_file(<<Dir/binary, "/journal.jsonl">>),
+    nomatch = binary:match(Log, ~"laptopen").
+
+wav(Samples) ->
+    Data = Samples * 2,
+    <<"RIFF", (36 + Data):32/little, "WAVE", "fmt ", 16:32/little, 1:16/little, 1:16/little,
+        16000:32/little, 32000:32/little, 2:16/little, 16:16/little, "data", Data:32/little,
+        0:(Data * 8)>>.
 
 headers(_Config) ->
     Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),

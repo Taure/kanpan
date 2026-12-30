@@ -43,6 +43,8 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   and the one pairing code, in memory.
 - `kanpan_push`: Web Push subscriptions and the push when a card opens.
 - `kanpan_webpush`: pure. RFC 8291 encryption and the RFC 8292 VAPID header.
+- `kanpan_voice`: speech to text on this machine (ADR 0011): checks the
+  WAV, runs `whisper-cli` from `voice.json`, one recording at a time.
 - `kanpan_api`: the HTTP API. What an agent may do is decided here by role.
 - `kanpan_cli`: the `kanpan` escript.
 - `kanpan_mcp`: `kanpan mcp`, an MCP server (madoguchi, stdio) whose tools
@@ -83,6 +85,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   command makes it; an id goes into a path only through `kanpan_mcp:id/1`,
   and nothing but MCP reaches its stdout. Keep `tools_test` and `mcp`
   passing.
+- Voice is the operator's only and stays on this machine: the recording is
+  checked as 16 kHz mono PCM WAV before whisper runs, deleted after, and
+  neither it nor its text reaches the journal or the log. The text goes
+  into a box, never sent by itself. Keep `voice` passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
 - A named agent's token (ADR 0009) is kept only as a hash in `agents/`,

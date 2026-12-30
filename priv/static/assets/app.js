@@ -882,7 +882,108 @@
     return Math.round(s / 86400) + " days";
   }
 
-  if (state.token) loop();
+  // Voice (ADR 0011): record here, turned into text on the deck's own machine, into the box.
+  // Nothing is sent until the operator presses Send.
+
+  const RATE = 16000;
+  const MAX_SECONDS = 115;
+  const voice = { rec: null };
+
+  async function voiceSetup() {
+    if (!navigator.mediaDevices || !window.MediaRecorder) return;
+    try {
+      if (!(await api("GET", "/api/voice")).on) return;
+    } catch (_) { return; }
+    ["#talk-form textarea", "#thread-form textarea", "#goal-form textarea"].forEach((q) =>
+      document.querySelectorAll(q).forEach(mic));
+  }
+
+  function mic(box) {
+    const b = el("button", { type: "button", class: "mic" }, "Speak");
+    b.addEventListener("click", () => (voice.rec ? voice.rec.stop() : listen(box, b)));
+    box.after(b);
+  }
+
+  async function listen(box, b) {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      toast("The microphone is not allowed");
+      return;
+    }
+    const rec = new MediaRecorder(stream);
+    const parts = [];
+    const t0 = Date.now();
+    voice.rec = rec;
+    b.classList.add("on");
+    const tick = setInterval(() => {
+      const s = Math.round((Date.now() - t0) / 1000);
+      b.textContent = "Stop " + s + " s";
+      if (s >= MAX_SECONDS) rec.stop();
+    }, 250);
+    rec.ondataavailable = (e) => parts.push(e.data);
+    rec.onstop = async () => {
+      clearInterval(tick);
+      stream.getTracks().forEach((t) => t.stop());
+      voice.rec = null;
+      b.classList.remove("on");
+      b.textContent = "Writing…";
+      b.disabled = true;
+      try {
+        const samples = await pcm(new Blob(parts, { type: rec.mimeType }));
+        const r = await api("POST", "/api/voice", { audio: b64(wav(samples)) });
+        if (r.text) box.value = box.value ? box.value.trimEnd() + " " + r.text : r.text;
+        box.focus();
+      } catch (e) {
+        toast(e.message || "Speech to text failed");
+      } finally {
+        b.textContent = "Speak";
+        b.disabled = false;
+      }
+    };
+    rec.start();
+  }
+
+  async function pcm(blob) {
+    const ctx = new AudioContext();
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    ctx.close();
+    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * RATE)), RATE);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+  }
+
+  function wav(samples) {
+    const v = new DataView(new ArrayBuffer(44 + samples.length * 2));
+    const text = (at, s) => { for (let i = 0; i < s.length; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+    text(0, "RIFF");
+    v.setUint32(4, 36 + samples.length * 2, true);
+    text(8, "WAVE");
+    text(12, "fmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, RATE, true);
+    v.setUint32(28, RATE * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    text(36, "data");
+    v.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 0x7fff, true);
+    return new Uint8Array(v.buffer);
+  }
+
+  function b64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  if (state.token) { loop(); voiceSetup(); }
   else {
     showTab("nologin");
     if (location.protocol === "https:") {
