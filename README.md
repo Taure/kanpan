@@ -29,6 +29,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **Talk.** An agent opens a thread when a card is not enough; the
   operator answers from the deck or the phone, and the answer goes into
   the agent's session. The operator can start a thread to any session.
+- **Goals.** Say what you want and what done means; kanpan opens a
+  shikisha conductor for it and a thread to it. The goal shows the flows
+  the conductor's proposals started, and you steer it by talking.
 - **What got done.** The Done tab tells what the fleet's flows did since
   you last looked: started, pull requests opened, merged (and by which
   standing order), held, rejected, failed.

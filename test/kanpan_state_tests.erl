@@ -153,6 +153,18 @@ brief_kept_test() ->
     Kept = kanpan_state:essential(Events, run(Events)),
     ?assertEqual([2], [F || #{~"flow" := F} <- Kept]).
 
+routed_test() ->
+    Routed = #{~"type" => ~"thread.routed", ~"thread" => ~"t1", ~"to" => 58},
+    S = run([opened_thread(~"t1", ~"operator", null), Routed]),
+    ?assertMatch({ok, #{to := 58}}, kanpan_state:thread(~"t1", S)),
+    Shut = run([
+        opened_thread(~"t1", ~"operator", null),
+        #{~"type" => ~"thread.closed", ~"thread" => ~"t1"},
+        Routed
+    ]),
+    ?assertMatch({ok, #{to := undefined}}, kanpan_state:thread(~"t1", Shut)),
+    ?assertEqual(S, run([opened_thread(~"t1", ~"operator", null), Routed#{~"to" => -1}, Routed])).
+
 threads_test() ->
     Opened = opened_thread(~"t1", ~"57", 57),
     Events = [

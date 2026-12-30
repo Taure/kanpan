@@ -43,6 +43,21 @@ flows_test() ->
     ),
     ?assertMatch([#{order := <<>>}], kanpan_shikisha:parse_flows(Out)).
 
+%% A newer shikisha says after the order which conductor started the flow,
+%% and names the session of each role.
+parent_test() ->
+    Line =
+        ~"22\tat_gate\t1\tready\t/d\topencode:57\tvibe:58\t/d/f\tbuild\tflow/22\t-\t3\t0.50\t60\tsmall\tm\tm\t10\t-\t21\n",
+    ?assertMatch(
+        [#{parent := 21, session := 57, order := <<>>}], kanpan_shikisha:parse_flows(Line)
+    ),
+    Old =
+        ~"22\tat_gate\t1\tready\t/d\topencode\tvibe\t/d/f\tbuild\tflow/22\t-\t3\t0.50\t60\tsmall\tm\tm\t10\t-\n",
+    ?assertMatch([#{parent := undefined, session := undefined}], kanpan_shikisha:parse_flows(Old)),
+    Bad =
+        ~"22\tat_gate\t1\tready\t/d\topencode:x\tvibe\t/d/f\tbuild\tflow/22\t-\t3\t0.50\t60\tsmall\tm\tm\t10\t-\t-3\n",
+    ?assertMatch([#{parent := undefined, session := undefined}], kanpan_shikisha:parse_flows(Bad)).
+
 %% A newer shikisha says last what a standing order does with the flow.
 order_test() ->
     Line = fun(Order) ->

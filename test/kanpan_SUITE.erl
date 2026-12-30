@@ -16,6 +16,7 @@
     ordered/1,
     done/1,
     talk/1,
+    goal/1,
     spawn/1,
     reaper/1,
     lineage/1,
@@ -42,6 +43,7 @@ all() ->
         ordered,
         done,
         talk,
+        goal,
         spawn,
         reaper,
         lineage,
@@ -78,6 +80,7 @@ init_per_testcase(_Case, Config) ->
         "  flows) cat $D/flows 2>/dev/null || true ;;\n",
         "  show) printf 'r7 Bash\\n  command: rm -rf x\\n' ;;\n",
         "  new) [ -f $D/slow ] && sleep 5; echo 99 ;;\n",
+        "  conduct) echo 30 ;;\n",
         "esac\n"
     ]),
     ok = file:change_mode(Script, 8#700),
@@ -562,6 +565,51 @@ talk(_Config) ->
     {400, _} = post(agent, MinePath, #{from => ~"operator"}),
     {400, _} = post(agent, MinePath, #{from => ~"57"}),
     {200, #{~"status" := ~"closed"}} = post(operator, MinePath, #{}).
+
+%% A goal opens a conductor under a root and a thread that goes to its
+%% session once the fleet reads it, with what the operator wrote so far.
+%% The flows its proposals start are listed by their parent.
+goal(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    Repo = <<Root/binary, "/repo">>,
+    Flows = filename:join(?config(fake, Config), "flows"),
+    Spec = #{title => ~"Ship threads", goal => ~"PR merged", dir => Repo},
+    {403, _} = post(agent, "/api/goals", Spec),
+    {400, _} = post(operator, "/api/goals", Spec#{dir => ~"/etc"}),
+    {400, _} = post(operator, "/api/goals", maps:remove(goal, Spec)),
+    nomatch = binary:match(log(), ~"conduct"),
+    {201, #{~"id" := Id, ~"flow" := 30, ~"to" := null, ~"goal" := ~"PR merged"}} =
+        post(operator, "/api/goals", Spec),
+    {match, _} = re:run(log(), <<"conduct ", Repo/binary, "\n">>),
+    Path = "/api/threads/" ++ binary_to_list(Id),
+    {200, #{~"count" := 2}} = post(operator, Path ++ "/say", #{text => ~"Start small"}),
+    ok = file:write_file(Flows, [
+        ~"30\ttalking\t1\t-\t/d\tvibe:57\tvibe\t/d/c\tconduct\t-\t-\t1\t0.01\t5\tsmall\tm\tm\t1\t-\t-\n",
+        ~"31\tauthoring\t1\t-\t/d\topencode:58\tvibe\t/d/b\tbuild\tflow/31\t-\t1\t0.02\t5\tsmall\tm\tm\t1\t-\t30\n"
+    ]),
+    wait_until(
+        fun() -> get(operator, Path) end,
+        fun({200, #{~"to" := To, ~"messages" := Ms}}) ->
+            To =:= 57 andalso
+                [~"sent", ~"sent"] =:= [D || #{~"from" := ~"operator", ~"delivery" := D} <- Ms]
+        end
+    ),
+    Log = log(),
+    {_, _} = binary:match(Log, <<"send 57 The operator writes in kanpan thread ", Id/binary>>),
+    {_, _} = binary:match(Log, ~"Done when: PR merged"),
+    {_, _} = binary:match(Log, ~"Start small"),
+    #{~"fleet" := #{~"flows" := Listed}} = state(),
+    [30, 31] = [F || #{~"id" := F, ~"parent" := P} <- Listed, F =:= 30 orelse P =:= 30],
+    {200, _} = post(agent, Path ++ "/say", #{text => ~"Proposed a build", from => ~"57"}),
+    {400, _} = post(agent, Path ++ "/say", #{text => ~"me", from => ~"58"}),
+    ok = file:write_file(Flows, [
+        ~"30\ttalking\t1\t-\t/d\tvibe:59\tvibe\t/d/c\tconduct\t-\t-\t1\t0.01\t5\tsmall\tm\tm\t1\t-\t-\n"
+    ]),
+    wait_until(fun() -> get(operator, Path) end, fun({200, #{~"to" := To}}) -> To =:= 59 end),
+    timer:sleep(300),
+    0 = length(binary:matches(log(), ~"send 59")),
+    {200, _} = post(operator, Path ++ "/say", #{text => ~"Carry on"}),
+    wait_until(fun log/0, fun(L) -> binary:match(L, ~"send 59") =/= nomatch end).
 
 state() ->
     {200, S} = get(operator, "/api/state"),

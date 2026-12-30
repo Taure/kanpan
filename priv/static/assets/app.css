@@ -175,3 +175,6 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 #talk-form textarea { width: 100%; box-sizing: border-box; }
 #talk-form .acts { display: flex; gap: 8px; margin-top: 8px; }
 #talk-close { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; }
+#talk-goal .label { font-size: 0.75rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 8px; }
+#talk-goal .text { white-space: pre-wrap; }
+#talk-work .session { margin-top: 6px; }

@@ -45,6 +45,7 @@ routes(_Environment) ->
                 {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
                 {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},
                 {"/threads", fun kanpan_api:open_thread/1, #{methods => [post]}},
+                {"/goals", fun kanpan_api:goal/1, #{methods => [post]}},
                 {"/threads/:id", fun kanpan_api:thread/1, #{methods => [get]}},
                 {"/threads/:id/:action", fun kanpan_api:thread_act/1, #{methods => [post]}},
                 {"/fleet", fun kanpan_api:fleet/1, #{methods => [get]}},

@@ -118,7 +118,9 @@ flow(Id, State, Reason, Pr, Order) ->
         pr => Pr,
         turns => 1,
         cost => 0.0,
-        order => Order
+        order => Order,
+        session => undefined,
+        parent => undefined
     }.
 
 -spec ended(pos_integer(), binary(), binary(), binary(), integer()) -> kanpan_state:event().

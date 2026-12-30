@@ -14,6 +14,8 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - `kanpan_thread`: pure. A thread (ADR 0007) from untrusted JSON, from the
   journal, as JSON; who may speak in it; the text an operator's message is
   sent into a session with.
+- `kanpan_goal`: a goal (ADR 0008): checks it, opens a conductor with
+  `shikisha conduct` and the operator's thread to it.
 - `kanpan_journal`: the append-only JSON-lines file. Opens, cuts a partial
   last line, keeps a `.bad` copy of a file with a bad line, appends and syncs.
 - `kanpan_deck`: the one process that writes the journal. Grace and undo,
@@ -71,6 +73,9 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   pairing codes are never written at all, and only the operator makes one.
 - Nothing an agent writes in a thread is sent into a session; only the
   operator's messages are, to the thread's own `to`. Keep `talk` passing.
+- Only the operator opens a goal, and its `to` is set only by the fleet,
+  from the session `shikisha flows` names for the goal's own conductor
+  flow. Keep `goal` passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named

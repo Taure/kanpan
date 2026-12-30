@@ -6,7 +6,7 @@ added; who may speak in it; the text an operator's message is sent into a
 session with.
 """.
 
--export([new/3, restore/1, fields/1, said/4, said/5, delivered/3, read/2, closed/1]).
+-export([new/3, restore/1, fields/1, said/4, said/5, delivered/3, read/2, closed/1, routed/2]).
 -export([text/1, speaker/2, quiet/1, unread/1, json/1, summary/1, since/2, note/3]).
 -export_type([thread/0, message/0]).
 
@@ -24,6 +24,7 @@ session with.
     from := binary(),
     to := pos_integer() | undefined,
     flow := pos_integer() | undefined,
+    goal := binary() | undefined,
     status := open | closed,
     opened := integer(),
     count := non_neg_integer(),
@@ -34,6 +35,7 @@ session with.
 -define(OPERATOR, ~"operator").
 -define(MAX_TITLE, 300).
 -define(MAX_TEXT, 4000).
+-define(MAX_GOAL, 2000).
 -define(MAX_ID, 64).
 -define(KEEP, 200).
 -define(QUIET, 20).
@@ -51,12 +53,14 @@ new(In, Who, Now) when is_map(In) ->
         {ok, From} ?= opener(Who, maps:get(~"from", In, null)),
         {ok, To} ?= to(Who, From, maps:get(~"to", In, null)),
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
+        {ok, Goal} ?= goal(Who, maps:get(~"goal", In, null)),
         Thread = #{
             id => id(),
             title => Title,
             from => From,
             to => To,
             flow => Flow,
+            goal => Goal,
             status => open,
             opened => Now,
             count => 0,
@@ -73,7 +77,14 @@ new(_, _, _) ->
 -doc "A thread as `thread.opened` carries it, with its first message.".
 -spec fields(thread()) -> map().
 fields(#{
-    id := Id, title := T, from := F, to := To, flow := Flow, opened := At, messages := [First | _]
+    id := Id,
+    title := T,
+    from := F,
+    to := To,
+    flow := Flow,
+    goal := Goal,
+    opened := At,
+    messages := [First | _]
 }) ->
     #{
         ~"id" => Id,
@@ -81,6 +92,7 @@ fields(#{
         ~"from" => F,
         ~"to" => null_if(To),
         ~"flow" => null_if(Flow),
+        ~"goal" => null_if(Goal),
         ~"opened" => At,
         ~"text" => maps:get(text, First)
     }.
@@ -96,12 +108,14 @@ restore(#{~"id" := Id, ~"opened" := At, ~"from" := F} = In) when
         {ok, From} ?= named(F),
         {ok, To} ?= session(maps:get(~"to", In, null)),
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
+        {ok, Goal} ?= goal(operator, maps:get(~"goal", In, null)),
         Thread = #{
             id => Id,
             title => Title,
             from => From,
             to => To,
             flow => Flow,
+            goal => Goal,
             status => open,
             opened => At,
             count => 0,
@@ -147,6 +161,11 @@ delivered(#{messages := Ms} = Thread, N, Delivery) ->
          || M <- Ms
         ]
     }.
+
+-doc "The thread's messages from the operator now go to session `To`.".
+-spec routed(thread(), pos_integer()) -> thread().
+routed(Thread, To) ->
+    Thread#{to := To}.
 
 -doc "The operator has read up to message `N`, which the deck keeps within the count.".
 -spec read(thread(), integer()) -> thread().
@@ -213,6 +232,7 @@ summary(
         from := F,
         to := To,
         flow := Flow,
+        goal := Goal,
         status := Status,
         opened := At,
         count := C,
@@ -231,6 +251,7 @@ summary(
         from => F,
         to => null_if(To),
         flow => null_if(Flow),
+        goal => null_if(Goal),
         status => Status,
         opened => At,
         count => C,
@@ -310,6 +331,19 @@ to(agent, From, To) ->
 session(null) -> {ok, undefined};
 session(N) when is_integer(N), N > 0 -> {ok, N};
 session(_) -> {error, ~"to must be a session id"}.
+
+%% What done means for a goal (ADR 0008). Only the operator sets one.
+goal(_, null) ->
+    {ok, undefined};
+goal(operator, G) when is_binary(G) ->
+    case string:trim(G) of
+        Trimmed when is_binary(Trimmed), Trimmed =/= <<>> -> {ok, clip(Trimmed, ?MAX_GOAL)};
+        _ -> {error, ~"a goal says what done means"}
+    end;
+goal(operator, _) ->
+    {error, ~"a goal says what done means"};
+goal(agent, _) ->
+    {error, ~"only the operator sets a goal"}.
 
 flow(null) -> {ok, undefined};
 flow(N) when is_integer(N), N > 0 -> {ok, N};

@@ -359,6 +359,7 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
                 Sessions =/= maps:get(sessions, D) orelse Fs =/= OldFlows orelse
                     maps:get(error, D) =/= undefined,
             D2 = told(Fs, sync(Sessions, Fs, Before, D1#{sessions := Sessions, flows := Fs})),
+            route(Fs),
             Changed andalso kanpan_feed:bump(),
             D2;
         {{error, Reason}, _} ->
@@ -366,6 +367,18 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
         {_, {error, Reason}} ->
             failed(Reason, D#{ticks := Ticks + 1})
     end.
+
+%% A goal's messages go to the session its conductor's flow names now.
+route(Flows) ->
+    Sessions = #{F => S || #{id := F, session := S} <- Flows, is_integer(S)},
+    _ = [
+        kanpan_deck:thread_route(Id, S)
+     || {Id, F, To} <- kanpan_deck:goals(),
+        S <- [maps:get(F, Sessions, To)],
+        is_integer(S),
+        S =/= To
+    ],
+    ok.
 
 %% What moved among the flows goes into the journal, for the brief. When an
 %% event cannot be written, the next look compares from the last told one.
@@ -737,7 +750,10 @@ view(#{sessions := Sessions, flows := Flows, seen := Seen, error := Error, at :=
             }
          || #{id := N} = S <- Sessions
         ],
-        flows => Flows,
+        flows => [
+            F#{session => null_if(maps:get(session, F)), parent => null_if(maps:get(parent, F))}
+         || F <- Flows
+        ],
         error => null_if(Error),
         at => At
     }.

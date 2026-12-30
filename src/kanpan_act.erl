@@ -10,7 +10,7 @@ The options of each kind of act are fixed here, and a choice that is none of
 them does nothing.
 """.
 
--export([run/2, options/1, preamble/3, say/5]).
+-export([run/2, options/1, preamble/3, say/5, say_all/4]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -41,6 +41,12 @@ say(Deck, Id, N, Session, Text) ->
                 ~"failed: the send crashed"
         end,
     Deck ! {thread_sent, Id, N, Delivery},
+    ok.
+
+-doc "Sends each of `Notes`, in order, as `say/5` does.".
+-spec say_all(pid(), binary(), pos_integer(), [{pos_integer(), binary()}]) -> ok.
+say_all(Deck, Id, Session, Notes) ->
+    _ = [say(Deck, Id, N, Session, Note) || {N, Note} <- Notes],
     ok.
 
 -spec run(pid(), kanpan_card:card()) -> ok.
