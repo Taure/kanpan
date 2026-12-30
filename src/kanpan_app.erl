@@ -6,6 +6,7 @@
 
 start(_StartType, _StartArgs) ->
     _ = kanpan_config:token(agent),
+    ok = kanpan_headers:install(),
     kanpan_sup:start_link().
 
 stop(_State) ->

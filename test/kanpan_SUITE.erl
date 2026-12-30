@@ -172,20 +172,31 @@ headers(_Config) ->
     Names = [K || {K, _} <- Want],
     [
         {Path, Want} =
-            {Path, lists:sort([H || {K, _} = H <- raw(Path, Headers), lists:member(K, Names)])}
-     || {Path, Headers} <- [
-            {"/", []},
-            {"/assets/app.js", []},
-            {"/api/state", []},
-            {"/api/state", [auth(operator)]}
+            {Path,
+                lists:sort([H || {K, _} = H <- raw(Method, Path, Headers), lists:member(K, Names)])}
+     || {Method, Path, Headers} <- [
+            {get, "/", []},
+            {get, "/assets/app.js", []},
+            {get, "/api/state", []},
+            {get, "/api/state", [auth(operator)]},
+            {get, "/nope", []},
+            {post, "/api/state", []}
         ]
     ],
     ok.
 
-raw(Path, Headers) ->
+raw(Method, Path, Headers) ->
     Url = "http://127.0.0.1:" ++ integer_to_list(?PORT) ++ Path,
     Host = {"host", "127.0.0.1:" ++ integer_to_list(?PORT)},
-    {ok, {_, Got, _}} = httpc:request(get, {Url, [Host | Headers]}, [], []),
+    Request =
+        case Method of
+            get ->
+                {Url, [Host | Headers]};
+            post ->
+                {Url, [Host, {"content-type", "application/json"} | Headers], "application/json",
+                    "{}"}
+        end,
+    {ok, {_, Got, _}} = httpc:request(Method, Request, [], []),
     Got.
 
 agent_cannot_pick(_Config) ->
