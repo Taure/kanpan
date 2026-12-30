@@ -13,7 +13,7 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
 
 -export([sessions/0, flows/0, show/1]).
 -export([new/1, send/2, title/2, close/1, allow/2, deny/3]).
--export([approve/1, reject/2, back/2]).
+-export([approve/1, reject/2, back/2, merge/1, hold/1]).
 -export([program/0, parse_sessions/1, parse_flows/1, run/2]).
 
 -export_type([session/0, flow/0]).
@@ -45,7 +45,8 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
     branch := binary(),
     pr := binary(),
     turns := non_neg_integer(),
-    cost := float()
+    cost := float(),
+    order := binary()
 }.
 
 -define(MAX_OUT, 1048576).
@@ -115,6 +116,16 @@ reject(Flow, ~"") ->
     done(run([~"flow", ~"reject", integer_to_binary(Flow)], ?TIMEOUT));
 reject(Flow, Reason) ->
     done(run([~"flow", ~"reject", integer_to_binary(Flow), Reason], ?TIMEOUT)).
+
+-doc "Squash-merges the pull request of a flow whose checks passed.".
+-spec merge(pos_integer()) -> ok | {error, binary()}.
+merge(Flow) ->
+    done(run([~"flow", ~"merge", integer_to_binary(Flow)], ?TIMEOUT)).
+
+-doc "Takes a flow out of every standing order: it waits for the operator.".
+-spec hold(pos_integer()) -> ok | {error, binary()}.
+hold(Flow) ->
+    done(run([~"flow", ~"hold", integer_to_binary(Flow)], ?TIMEOUT)).
 
 -spec back(pos_integer(), binary()) -> ok | {error, binary()}.
 back(Flow, Text) ->
@@ -243,7 +254,9 @@ session(_) ->
 parse_flows(Out) ->
     [F || Line <- lines(Out), {ok, F} <- [flow(binary:split(Line, ~"\t", [global]))]].
 
-flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, Turns, Cost | _]) ->
+flow([
+    Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, Turns, Cost | Rest
+]) ->
     case {int(Id), int(Round), int(Turns), money(Cost)} of
         {{ok, N}, {ok, R}, {ok, T}, {ok, C}} when N > 0 ->
             {ok, #{
@@ -258,13 +271,19 @@ flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, P
                 branch => dash(Branch),
                 pr => dash(Pr),
                 turns => T,
-                cost => C
+                cost => C,
+                order => order(Rest)
             }};
         _ ->
             error
     end;
 flow(_) ->
     error.
+
+%% What a standing order does with the flow, the last field of a newer
+%% shikisha: `held`, `by:NAME` or `merge:NAME@UNIX`; empty for none.
+order([_Seconds, _Size, _Author, _Reviewer, _Tokens, Order | _]) -> dash(Order);
+order(_) -> <<>>.
 
 lines(Out) ->
     [L || L <- binary:split(Out, ~"\n", [global]), L =/= <<>>].

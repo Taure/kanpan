@@ -13,6 +13,7 @@
     agent_cannot_pick/1,
     permission/1,
     gate/1,
+    ordered/1,
     spawn/1,
     reaper/1,
     lineage/1,
@@ -36,6 +37,7 @@ all() ->
         agent_cannot_pick,
         permission,
         gate,
+        ordered,
         spawn,
         reaper,
         lineage,
@@ -443,6 +445,29 @@ gate(Config) ->
     after 5000 -> ct:fail(no_refusal)
     end,
     1 = length(binary:matches(log(), ~"flow approve 21")).
+
+%% A merge a standing order has timed is a card of its own: Hold holds the
+%% flow, and the gate then offers Merge, as a landing gate does.
+ordered(Config) ->
+    Fake = ?config(fake, Config),
+    Green =
+        ~"22\tat_gate\t1\tgreen\t/d\topencode\tvibe\t/d/f\tbuild\tflow/22\thttps://x/pull/2\t3\t0.50\t60\tsmall\tm\tm\t10\t",
+    ok = file:write_file(filename:join(Fake, "flows"), [Green, ~"merge:own-tools@4102444800\n"]),
+    #{~"id" := Veto, ~"title" := Title, ~"options" := Options, ~"risk" := ~"normal"} =
+        wait_card(fun(#{~"key" := K}) -> K =:= ~"gate:22:1:3:veto" end),
+    {_, _} = binary:match(Title, ~"under the order own-tools"),
+    [~"Let it merge", ~"Hold"] = Options,
+    {200, _} = post(operator, card(Veto, "pick"), #{choice => ~"Hold"}),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow hold 22") =/= nomatch end),
+    ok = file:write_file(filename:join(Fake, "flows"), [Green, ~"held\n"]),
+    #{~"id" := Gate, ~"options" := Landing, ~"body" := Body} =
+        wait_card(fun(#{~"key" := K}) -> K =:= ~"gate:22:1:3" end),
+    [~"Merge", ~"Reject", ~"Send back"] = Landing,
+    {_, _} = binary:match(Body, ~"Standing order: held"),
+    {400, _} = post(operator, card(Gate, "pick"), #{choice => ~"Approve"}),
+    {200, _} = post(operator, card(Gate, "pick"), #{choice => ~"Merge"}),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow merge 22") =/= nomatch end),
+    ok = file:write_file(filename:join(Fake, "flows"), <<>>).
 
 spawn(Config) ->
     Root = list_to_binary(?config(root, Config)),

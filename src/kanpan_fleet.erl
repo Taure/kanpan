@@ -442,7 +442,9 @@ permission_card(#{id := N, request := R, asks := Asks, title := Title}) ->
     end.
 
 %% The turns are in the key: a conductor proposes again at the same round,
-%% and its turns hold still while it waits at the gate.
+%% and its turns hold still while it waits at the gate. A merge a standing
+%% order has timed is a card of its own, so that a hold brings the gate's
+%% card back.
 gates(Flows) ->
     [
         {
@@ -452,24 +454,80 @@ gates(Flows) ->
                 ~":",
                 integer_to_binary(R),
                 ~":",
-                integer_to_binary(T)
+                integer_to_binary(T),
+                case timed(Flow) of
+                    {ok, _, _} -> ~":veto";
+                    none -> <<>>
+                end
             ]),
             gate_card(Flow)
         }
      || #{id := F, round := R, turns := T, state := ~"at_gate"} = Flow <- Flows
     ].
 
-gate_card(#{
-    id := F,
-    round := Round,
-    turns := Turns,
-    kind := Kind,
-    reason := Reason,
-    dir := Dir,
-    branch := Branch,
-    pr := Pr,
-    cost := Cost
-}) ->
+%% The order and the time of a merge a standing order has timed.
+timed(#{order := <<"merge:", Timed/binary>>}) ->
+    case binary:split(Timed, ~"@") of
+        [Name, At] when Name =/= <<>> ->
+            case string:to_integer(At) of
+                {Unix, <<>>} when is_integer(Unix), Unix > 0 -> {ok, Name, Unix};
+                _ -> none
+            end;
+        _ ->
+            none
+    end;
+timed(_) ->
+    none.
+
+%% A landing gate is passed with a merge, not an approve.
+landed(~"green") -> true;
+landed(~"no_checks") -> true;
+landed(~"merge_failed") -> true;
+landed(_) -> false.
+
+gate_card(
+    #{
+        id := F,
+        round := Round,
+        turns := Turns,
+        kind := Kind,
+        reason := Reason,
+        dir := Dir,
+        branch := Branch,
+        pr := Pr,
+        cost := Cost
+    } = Flow
+) ->
+    Order = maps:get(order, Flow, <<>>),
+    {Title, Options, Risk, Says} =
+        case timed(Flow) of
+            {ok, Name, At} ->
+                {
+                    [
+                        ~"Flow ",
+                        integer_to_binary(F),
+                        ~" merges at ",
+                        clock(At),
+                        ~" under the order ",
+                        Name
+                    ],
+                    veto,
+                    ~"normal",
+                    ~"The standing order merges the pull request when the veto window ends. Hold stops it: the flow then waits for you. Let it merge only closes this card."
+                };
+            none ->
+                Option =
+                    case landed(Reason) of
+                        true -> landing;
+                        false -> gate
+                    end,
+                {
+                    [~"Flow ", integer_to_binary(F), ~" (", Kind, ~") is at its gate"],
+                    Option,
+                    ~"high",
+                    approves(Option, Kind)
+                }
+        end,
     fun() ->
         Body = iolist_to_binary([
             ~"Kind: ",
@@ -484,22 +542,38 @@ gate_card(#{
             Pr,
             ~"\nCost so far: ",
             float_to_binary(Cost, [{decimals, 2}]),
+            ordered(Order),
             ~"\n\n",
-            approves(Kind)
+            Says
         ]),
         {
             #{
-                ~"title" => iolist_to_binary([
-                    ~"Flow ", integer_to_binary(F), ~" (", Kind, ~") is at its gate"
-                ]),
+                ~"title" => iolist_to_binary(Title),
                 ~"body" => Body,
-                ~"options" => kanpan_act:options(gate),
+                ~"options" => kanpan_act:options(Options),
                 ~"kind" => ~"gate",
-                ~"risk" => ~"high"
+                ~"risk" => Risk
             },
             #{do => gate, flow => F, round => Round, turns => Turns}
         }
     end.
+
+%% What a standing order did with the flow, as shikisha says it.
+ordered(<<>>) -> <<>>;
+ordered(~"held") -> ~"\nStanding order: held, it waits for you";
+ordered(<<"by:", Name/binary>>) -> [~"\nStanding order: shipped under ", Name];
+ordered(<<"merge:", _/binary>>) -> <<>>;
+ordered(_) -> <<>>.
+
+%% The local time of the day of a moment in seconds, `HH:MM`.
+clock(Unix) ->
+    {_, {H, M, _}} = calendar:system_time_to_local_time(Unix, second),
+    iolist_to_binary(io_lib:format("~2..0B:~2..0B", [H, M])).
+
+approves(landing, _Kind) ->
+    ~"Merge squash-merges the pull request. Send back gives the author another round with your note. Reject ends the flow and leaves the pull request open.";
+approves(gate, Kind) ->
+    approves(Kind).
 
 approves(~"conduct") ->
     ~"The conductor proposes a flow; read it in the console. Approve starts it, Send back answers the conductor with your note, Reject drops it.";
