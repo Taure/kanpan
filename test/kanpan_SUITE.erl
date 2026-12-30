@@ -8,6 +8,7 @@
     stats/1,
     guards/1,
     headers/1,
+    headers_after_registry_restart/1,
     agent_cannot_pick/1,
     permission/1,
     gate/1,
@@ -28,6 +29,7 @@ all() ->
         stats,
         guards,
         headers,
+        headers_after_registry_restart,
         agent_cannot_pick,
         permission,
         gate,
@@ -199,23 +201,62 @@ guards(_Config) ->
 headers(_Config) ->
     Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),
     Names = [K || {K, _} <- Want],
-    [
-        {Path, Want} =
-            {Path, lists:sort([H || {K, _} = H <- raw(Path, Headers), lists:member(K, Names)])}
-     || {Path, Headers} <- [
-            {"/", []},
-            {"/assets/app.js", []},
-            {"/api/state", []},
-            {"/api/state", [auth(operator)]}
+    lists:foreach(
+        fun({Method, Path, Headers, Status}) ->
+            {GotStatus, Got} = raw(Method, Path, Headers),
+            {Path, Status, Want} =
+                {Path, GotStatus, lists:sort([H || {K, _} = H <- Got, lists:member(K, Names)])},
+            ok
+        end,
+        [
+            {get, "/", [], 200},
+            {get, "/assets/app.js", [], 200},
+            {get, "/api/state", [], 401},
+            {get, "/api/state", [auth(operator)], 200},
+            {get, "/nope", [], 404},
+            {post, "/api/state", [], 405}
         ]
-    ],
+    ),
     ok.
 
-raw(Path, Headers) ->
+raw(Method, Path, Headers) ->
     Url = "http://127.0.0.1:" ++ integer_to_list(?PORT) ++ Path,
     Host = {"host", "127.0.0.1:" ++ integer_to_list(?PORT)},
-    {ok, {_, Got, _}} = httpc:request(get, {Url, [Host | Headers]}, [], []),
-    Got.
+    Request =
+        case Method of
+            get ->
+                {Url, [Host | Headers]};
+            post ->
+                {Url, [Host, {"content-type", "application/json"} | Headers], "application/json",
+                    "{}"};
+            _ ->
+                erlang:error({unsupported_method, Method})
+        end,
+    {ok, {{_, Status, _}, Got, _}} = httpc:request(Method, Request, [], []),
+    {Status, Got}.
+
+headers_after_registry_restart(_Config) ->
+    Names = lists:sort([binary_to_list(K) || K := _ <- kanpan_headers:headers()]),
+    Has = fun(Headers) ->
+        lists:sort([K || {K, _} <- Headers, lists:member(K, Names)]) =:= Names
+    end,
+    {404, Before} = raw(get, "/nope", []),
+    true = Has(Before),
+    Pid = whereis(nova_handlers),
+    true = is_pid(Pid),
+    exit(Pid, kill),
+    _ = wait_until(
+        fun() ->
+            try raw(get, "/nope", []) of
+                {404, After} -> Has(After);
+                _ -> false
+            catch
+                _:_ -> false
+            end
+        end,
+        fun(Ok) -> Ok end
+    ),
+    ok.
 
 agent_cannot_pick(_Config) ->
     {201, #{~"id" := Id}} = post(agent, "/api/cards", #{title => ~"Mine", options => [~"Yes"]}),

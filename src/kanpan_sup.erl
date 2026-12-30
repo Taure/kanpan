@@ -19,6 +19,7 @@ init([]) ->
     Children = [
         #{id => kanpan_feed, start => {kanpan_feed, start_link, []}},
         #{id => kanpan_deck, start => {kanpan_deck, start_link, []}},
-        #{id => kanpan_fleet, start => {kanpan_fleet, start_link, []}}
+        #{id => kanpan_fleet, start => {kanpan_fleet, start_link, []}},
+        #{id => kanpan_headers_watch, start => {kanpan_headers_watch, start_link, []}}
     ],
     {ok, {Flags, Children}}.
