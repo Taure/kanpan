@@ -40,7 +40,21 @@ flows_test() ->
             }
         ],
         kanpan_shikisha:parse_flows(Out)
-    ).
+    ),
+    ?assertMatch([#{order := <<>>}], kanpan_shikisha:parse_flows(Out)).
+
+%% A newer shikisha says last what a standing order does with the flow.
+order_test() ->
+    Line = fun(Order) ->
+        <<"20\tat_gate\t1\tgreen\t/d\topencode\tvibe\t/d/f\tbuild\tflow/20\thttps://x/pull/1\t3\t0.50\t60\tsmall\tm\tm\t10\t",
+            Order/binary, "\n">>
+    end,
+    ?assertMatch(
+        [#{order := ~"merge:own@1798761600"}],
+        kanpan_shikisha:parse_flows(Line(~"merge:own@1798761600"))
+    ),
+    ?assertMatch([#{order := ~"held"}], kanpan_shikisha:parse_flows(Line(~"held"))),
+    ?assertMatch([#{order := <<>>}], kanpan_shikisha:parse_flows(Line(~"-"))).
 
 run_test_() ->
     {setup,

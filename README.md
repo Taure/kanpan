@@ -17,7 +17,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
   the answer goes back to the agent.
 - **Permission requests and flow gates as cards.** A shikisha session that
   waits for permission, or a flow at its gate, shows up as a card. Allow,
-  Deny, Approve, Reject, Send back.
+  Deny, Approve, Reject, Send back, and Merge once a pull request's checks
+  pass. A merge a shikisha standing order has timed shows up too, with
+  Hold to stop it.
 - **Spawn and retire.** The operator opens a session with a purpose. An agent
   can propose one; the operator decides. Each session has a charter: what it
   is for and who opened it.

@@ -49,7 +49,7 @@ them does the act:
 |---|---|
 | `reply` | the card's own; the answer is sent to the session |
 | `allow` | Allow, Deny |
-| `gate` | Approve, Reject, Send back (the note is the reason) |
+| `gate` | Approve, Reject, Send back (the note is the reason); at a gate whose checks passed, reported none or whose merge failed: Merge, Reject, Send back; for a merge a standing order has timed: Let it merge, Hold |
 | `spawn` | Spawn, Refuse |
 | `retire` | Retire, Keep a day, Keep a week |
 

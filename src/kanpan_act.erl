@@ -17,9 +17,11 @@ them does nothing.
 -define(DAY, 86400000).
 
 -doc "The options a card of each act offers, in order.".
--spec options(allow | gate | spawn | retire) -> [binary()].
+-spec options(allow | gate | landing | veto | spawn | retire) -> [binary()].
 options(allow) -> [~"Allow", ~"Deny"];
 options(gate) -> [~"Approve", ~"Reject", ~"Send back"];
+options(landing) -> [~"Merge", ~"Reject", ~"Send back"];
+options(veto) -> [~"Let it merge", ~"Hold"];
 options(spawn) -> [~"Spawn", ~"Refuse"];
 options(retire) -> [~"Retire", ~"Keep a day", ~"Keep a week"].
 
@@ -77,6 +79,12 @@ act(_) ->
 
 gate(#{act := #{flow := F}, choice := ~"Approve"}) ->
     done(kanpan_shikisha:approve(F), ~"approved");
+gate(#{act := #{flow := F}, choice := ~"Merge"}) ->
+    done(kanpan_shikisha:merge(F), ~"merged");
+gate(#{act := #{flow := F}, choice := ~"Hold"}) ->
+    done(kanpan_shikisha:hold(F), ~"held: the flow waits for you");
+gate(#{choice := ~"Let it merge"}) ->
+    {ok, ~"left to the standing order", []};
 gate(#{act := #{flow := F}, choice := ~"Reject", note := Note}) ->
     done(kanpan_shikisha:reject(F, Note), ~"rejected");
 gate(#{act := #{flow := F}, choice := ~"Send back", note := Note}) ->
