@@ -16,7 +16,10 @@ input_schema() ->
     #{
         type => object,
         properties => #{
-            from => #{type => [integer, string], description => ~"your session id"},
+            from => #{
+                type => [integer, string],
+                description => ~"your session id, or @NAME if you have a token of your own"
+            },
             title => #{type => string, description => ~"the question"},
             options => #{type => array, items => #{type => string}},
             body => #{type => string, description => ~"what the operator needs to decide"},

@@ -1,5 +1,6 @@
 -module(kanpan_config_tests).
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/file.hrl").
 
 allowed_test_() ->
     {setup,
@@ -88,4 +89,57 @@ name_test_() ->
         ?_assertNot(kanpan_config:name(~"a.b")),
         ?_assertNot(kanpan_config:name(~"A")),
         ?_assertNot(kanpan_config:name(binary:copy(~"a", 33)))
+    ].
+
+agents_test() ->
+    Dir = filename:join("/tmp", "kanpan_agt_" ++ integer_to_list(erlang:system_time(nanosecond))),
+    application:set_env(kanpan, dir, Dir),
+    Shared = kanpan_config:token(agent),
+    Op = kanpan_config:mint(),
+    ?assertEqual([], kanpan_config:agents()),
+    ?assertMatch({error, _}, kanpan_config:add_agent(~"operator")),
+    ?assertMatch({error, _}, kanpan_config:add_agent(~"57")),
+    ?assertMatch({error, _}, kanpan_config:add_agent(~"../x")),
+    {ok, Token} = kanpan_config:add_agent(~"lab"),
+    ?assertEqual(43, byte_size(Token)),
+    ?assertEqual([~"lab"], kanpan_config:agents()),
+    ?assertEqual({ok, ~"lab"}, kanpan_config:agent(Token)),
+    ?assertEqual(none, kanpan_config:agent(Shared)),
+    ?assertEqual(none, kanpan_config:agent(Op)),
+    ?assertEqual(none, kanpan_config:agent(~"short")),
+    ?assertEqual(error, kanpan_config:check(Token, [operator, agent])),
+    ?assertEqual({ok, agent}, kanpan_config:check(Shared, [agent])),
+    {ok, Stored} = file:read_file(filename:join([Dir, "agents", "lab.sha256"])),
+    ?assertEqual(nomatch, binary:match(Stored, Token)),
+    {ok, #file_info{mode = Mode}} = file:read_file_info(filename:join(Dir, "agents")),
+    true = is_integer(Mode),
+    ?assertEqual(8#700, Mode band 8#777),
+    {ok, Again} = kanpan_config:add_agent(~"lab"),
+    ?assertEqual(none, kanpan_config:agent(Token)),
+    ?assertEqual({ok, ~"lab"}, kanpan_config:agent(Again)),
+    ok = file:write_file(filename:join([Dir, "agents", "Bad.sha256"]), Stored),
+    ok = file:make_symlink(
+        filename:join([Dir, "agents", "lab.sha256"]), filename:join([Dir, "agents", "link.sha256"])
+    ),
+    ok = file:write_file(filename:join([Dir, "agents", "short.sha256"]), ~"abc"),
+    ?assertEqual([~"lab"], kanpan_config:agents()),
+    ?assertMatch({error, _}, kanpan_config:remove_agent(~"other")),
+    ?assertMatch({error, _}, kanpan_config:remove_agent(~"../operator")),
+    ?assertEqual(ok, kanpan_config:remove_agent(~"lab")),
+    ?assertEqual(none, kanpan_config:agent(Again)),
+    ?assertEqual({ok, operator}, kanpan_config:check(Op, [operator])),
+    application:unset_env(kanpan, dir).
+
+agent_name_test_() ->
+    [
+        ?_assert(kanpan_config:agent_name(~"lab")),
+        ?_assert(kanpan_config:agent_name(~"lab-1.builder_2")),
+        ?_assertNot(kanpan_config:agent_name(~"")),
+        ?_assertNot(kanpan_config:agent_name(~"operator")),
+        ?_assertNot(kanpan_config:agent_name(~"1lab")),
+        ?_assertNot(kanpan_config:agent_name(~"-lab")),
+        ?_assertNot(kanpan_config:agent_name(~"Lab")),
+        ?_assertNot(kanpan_config:agent_name(~"la/b")),
+        ?_assert(kanpan_config:agent_name(binary:copy(~"a", 48))),
+        ?_assertNot(kanpan_config:agent_name(binary:copy(~"a", 49)))
     ].

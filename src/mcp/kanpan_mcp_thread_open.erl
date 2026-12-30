@@ -15,7 +15,10 @@ input_schema() ->
     #{
         type => object,
         properties => #{
-            from => #{type => [integer, string], description => ~"your session id"},
+            from => #{
+                type => [integer, string],
+                description => ~"your session id, or @NAME if you have a token of your own"
+            },
             title => #{type => string},
             text => #{type => string, description => ~"the first message, at most 4000 bytes"},
             to => #{type => integer, description => ~"your own session id"},

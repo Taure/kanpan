@@ -41,18 +41,25 @@ routes(_Environment) ->
                 {"/push/test", fun kanpan_api:push_test/1, #{methods => [post]}},
                 {"/devices", fun kanpan_api:devices/1, #{methods => [get, post]}},
                 {"/devices/:name", fun kanpan_api:unlink/1, #{methods => [delete]}},
-                {"/cards", fun kanpan_api:ask/1, #{methods => [post]}},
-                {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
-                {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},
-                {"/threads", fun kanpan_api:open_thread/1, #{methods => [post]}},
                 {"/goals", fun kanpan_api:goal/1, #{methods => [post]}},
-                {"/threads/:id", fun kanpan_api:thread/1, #{methods => [get]}},
-                {"/threads/:id/:action", fun kanpan_api:thread_act/1, #{methods => [post]}},
                 {"/fleet", fun kanpan_api:fleet/1, #{methods => [get]}},
                 {"/fleet/spawn", fun kanpan_api:new/1, #{methods => [post]}},
                 {"/fleet/:id/retire", fun kanpan_api:retire/1, #{methods => [post]}},
                 {"/fleet/:id/send", fun kanpan_api:send/1, #{methods => [post]}},
                 {"/fleet/:id/charter", fun kanpan_api:charter/1, #{methods => [post]}}
+            ]
+        },
+        #{
+            prefix => "/api",
+            security => fun kanpan_auth:talk/1,
+            plugins => [{pre_request, kanpan_headers, #{}}],
+            routes => [
+                {"/cards", fun kanpan_api:ask/1, #{methods => [post]}},
+                {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
+                {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},
+                {"/threads", fun kanpan_api:open_thread/1, #{methods => [post]}},
+                {"/threads/:id", fun kanpan_api:thread/1, #{methods => [get]}},
+                {"/threads/:id/:action", fun kanpan_api:thread_act/1, #{methods => [post]}}
             ]
         }
     ].

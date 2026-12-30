@@ -316,6 +316,11 @@ opener(agent, F) ->
         Other -> Other
     end.
 
+named(<<"@", Name/binary>> = F) ->
+    case kanpan_config:agent_name(Name) of
+        true -> {ok, F};
+        false -> {error, ~"from @NAME must name an agent"}
+    end;
 named(F) when is_binary(F), byte_size(F) > 0, byte_size(F) =< ?MAX_ID ->
     case lists:all(fun id_char/1, binary_to_list(F)) of
         true -> {ok, F};

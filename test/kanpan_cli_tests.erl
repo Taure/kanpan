@@ -108,3 +108,14 @@ message_test() ->
     ?assertEqual(
         #{~"n" => 2, ~"from" => ~"57", ~"text" => ~"ok\n3 operator: merge it"}, json:decode(Json)
     ).
+
+agent_parse_test_() ->
+    [
+        ?_assertEqual({ok, agents}, kanpan_cli:parse([~"agents"])),
+        ?_assertEqual({ok, {agent_add, ~"lab"}}, kanpan_cli:parse([~"agent", ~"add", ~"lab"])),
+        ?_assertEqual(
+            {ok, {agent_remove, ~"lab"}}, kanpan_cli:parse([~"agent", ~"remove", ~"lab"])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"agent", ~"add"])),
+        ?_assertEqual(usage, kanpan_cli:parse([~"agent", ~"rename", ~"lab"]))
+    ].

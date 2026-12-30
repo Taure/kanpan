@@ -257,6 +257,11 @@ from(null) ->
     {ok, undefined};
 from(~"") ->
     {ok, undefined};
+from(<<"@", Name/binary>> = B) ->
+    case kanpan_config:agent_name(Name) of
+        true -> {ok, B};
+        false -> {error, ~"from @NAME must name an agent"}
+    end;
 from(B) when is_binary(B), byte_size(B) =< ?MAX_ID ->
     case lists:all(fun id_char/1, binary_to_list(B)) of
         true -> {ok, B};

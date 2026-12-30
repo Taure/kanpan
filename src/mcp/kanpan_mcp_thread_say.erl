@@ -13,7 +13,10 @@ input_schema() ->
         type => object,
         properties => #{
             id => #{type => string},
-            from => #{type => [integer, string], description => ~"your session id"},
+            from => #{
+                type => [integer, string],
+                description => ~"your session id, or @NAME if you have a token of your own"
+            },
             text => #{type => string, description => ~"at most 4000 bytes"}
         },
         required => [~"id", ~"from", ~"text"]
