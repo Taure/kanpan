@@ -471,7 +471,8 @@ gate_card(#{
             Pr,
             ~"\nCost so far: ",
             float_to_binary(Cost, [{decimals, 2}]),
-            ~"\n\nApprove pushes the branch and opens the pull request for a build."
+            ~"\n\n",
+            approves(Kind)
         ]),
         {
             #{
@@ -486,6 +487,13 @@ gate_card(#{
             #{do => gate, flow => F, round => Round}
         }
     end.
+
+approves(~"conduct") ->
+    ~"The conductor proposes a flow; read it in the console. Approve starts it, Send back answers the conductor with your note, Reject drops it.";
+approves(~"plan") ->
+    ~"Approve accepts the plan. Send back gives the author another round with your note.";
+approves(_) ->
+    ~"Approve pushes the branch and opens the pull request. Send back gives the author another round with your note.".
 
 reap(Sessions, Seen, Charters, Now) ->
     Default = kanpan_config:idle() * 1000,
