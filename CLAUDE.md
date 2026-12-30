@@ -45,6 +45,8 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - `kanpan_webpush`: pure. RFC 8291 encryption and the RFC 8292 VAPID header.
 - `kanpan_api`: the HTTP API. What an agent may do is decided here by role.
 - `kanpan_cli`: the `kanpan` escript.
+- `kanpan_mcp`: `kanpan mcp`, an MCP server (madoguchi, stdio) whose tools
+  are requests the commands make, one module per tool, `kanpan_mcp_*`.
 - `priv/static`: the screen. Plain JS, no build step, nothing from a CDN.
 
 ## Rules
@@ -76,6 +78,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - Only the operator opens a goal, through `/api/goals`, and its `to` is set
   only by the fleet, once, from the session `shikisha flows` names for a
   `conduct` flow with the goal's flow id and directory. Keep `goal`
+  passing.
+- A tool of `kanpan mcp` is one request an agent's token may make, as a
+  command makes it; an id goes into a path only through `kanpan_mcp:id/1`,
+  and nothing but MCP reaches its stdout. Keep `tools_test` and `mcp`
   passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
