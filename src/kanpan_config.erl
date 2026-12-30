@@ -46,6 +46,8 @@ split hold (docs/adr/0002).
 
 -export_type([role/0]).
 
+-include_lib("kernel/include/file.hrl").
+
 -type role() :: operator | agent.
 
 -spec dir() -> binary().
@@ -121,7 +123,7 @@ check(_, _) ->
     error.
 
 matches(agent, Presented) ->
-    crypto:hash_equals(token(agent), Presented) orelse agent(Presented) =/= none;
+    crypto:hash_equals(token(agent), Presented);
 matches(operator, Presented) ->
     Hash = hex(Presented),
     Same = fun(Hex) -> crypto:hash_equals(Hex, Hash) end,
@@ -237,10 +239,30 @@ agent_hashes() ->
                 {Name, Hex}
              || F <- Files,
                 {ok, Name} <- [agent_stem(path(F))],
-                {ok, <<Hex:64/binary, _/binary>>} <- [file:read_file(filename:join(Dir, F))]
+                {ok, Hex} <- [hash_file(filename:join(Dir, F))]
             ];
         {error, _} ->
             []
+    end.
+
+%% Only a regular file, and only its first 64 bytes: a planted link, FIFO or
+%% huge file cannot stall a request.
+hash_file(Path) ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = regular}} ->
+            case file:open(Path, [read, raw, binary]) of
+                {ok, Fd} ->
+                    Read = file:read(Fd, 64),
+                    ok = file:close(Fd),
+                    case Read of
+                        {ok, <<Hex:64/binary>>} -> {ok, Hex};
+                        _ -> error
+                    end;
+                {error, _} ->
+                    error
+            end;
+        _ ->
+            error
     end.
 
 agent_stem(File) ->

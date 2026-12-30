@@ -13,15 +13,20 @@ On the remote listener (`kanpan_remote`) only the operator's rights count,
 `https` origin. Pairing there needs no token, only those checks.
 """.
 
--export([operator/1, anyone/1, pairing/1, hosts/1]).
+-export([operator/1, anyone/1, talk/1, pairing/1, hosts/1]).
 
 -spec operator(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
 operator(Req) ->
-    guard(Req, [operator]).
+    guard(Req, [operator], unnamed).
 
 -spec anyone(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
 anyone(Req) ->
-    guard(Req, [operator, agent]).
+    guard(Req, [operator, agent], unnamed).
+
+-doc "The cards and threads routes: the operator, any agent, and a named agent (ADR 0009).".
+-spec talk(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
+talk(Req) ->
+    guard(Req, [operator, agent], named).
 
 -doc "Only on the remote listener, with no token: the pairing request.".
 -spec pairing(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
@@ -32,7 +37,7 @@ pairing(Req) ->
         Refused -> Refused
     end.
 
-guard(Req, Roles) ->
+guard(Req, Roles, Named) ->
     case place(Req) of
         {ok, Remote} ->
             Allowed =
@@ -45,33 +50,27 @@ guard(Req, Roles) ->
                 {ok, operator} ->
                     {true, #{role => operator, device => device(Token), remote => Remote}};
                 {ok, agent} ->
-                    agent(Req, Token, Remote);
+                    {true, #{role => agent, device => none, name => none, remote => Remote}};
                 error ->
-                    refuse(401, ~"a valid token is required")
+                    named(Token, lists:member(agent, Allowed), Named, Remote)
             end;
         Refused ->
             Refused
     end.
 
-%% A named agent (ADR 0009) asks and talks: cards and threads, nothing else.
-agent(Req, Token, Remote) ->
+%% A named agent (ADR 0009) asks and talks: only the routes `talk/1` guards,
+%% as Nova matched them, so no spelling of a path reaches another.
+named(Token, true, Named, Remote) ->
     case kanpan_config:agent(Token) of
+        {ok, Name} when Named =:= named ->
+            {true, #{role => agent, device => none, name => Name, remote => Remote}};
+        {ok, _} ->
+            refuse(403, ~"a named agent asks and talks; nothing else");
         none ->
-            {true, #{role => agent, device => none, name => none, remote => Remote}};
-        {ok, Name} ->
-            case talks(cowboy_req:path(Req)) of
-                true -> {true, #{role => agent, device => none, name => Name, remote => Remote}};
-                false -> refuse(403, ~"a named agent asks and talks; nothing else")
-            end
-    end.
-
-talks(<<"/api/cards", Rest/binary>>) -> under(Rest);
-talks(<<"/api/threads", Rest/binary>>) -> under(Rest);
-talks(_) -> false.
-
-under(<<>>) -> true;
-under(<<"/", _/binary>>) -> true;
-under(_) -> false.
+            refuse(401, ~"a valid token is required")
+    end;
+named(_, false, _, _) ->
+    refuse(401, ~"a valid token is required").
 
 device(Token) ->
     case kanpan_config:device(Token) of

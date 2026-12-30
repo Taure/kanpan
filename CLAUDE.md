@@ -86,8 +86,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
 - A named agent's token (ADR 0009) is kept only as a hash in `agents/`,
-  sets the request's `from` to its name, never sets `reply_to` or `to`, and
-  reaches only `/api/cards` and `/api/threads`. Keep `named` passing.
+  sets the request's `from` to `@NAME`, which nothing else may write, never
+  sets `reply_to` or `to`, and passes only `kanpan_auth:talk/1`, the guard
+  of the cards and threads route group. A new route goes in the group whose
+  guard fits it. Keep `named` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named
   interface, serves TLS only, and takes no agent token. `kanpan_auth` judges
   a request by the listener's address: remote, loopback, or refused.

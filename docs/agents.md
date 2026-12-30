@@ -11,8 +11,8 @@ The `kanpan` command talks to the deck at `KANPAN_URL` (default
 
 An agent that is not a kanpan session can be given a token of its own:
 the operator runs `kanpan agent add NAME` and hands the agent the token it
-prints, as `KANPAN_TOKEN`. With it you speak as NAME: leave `--from` out,
-it is set for you, and another `--from` is refused. You cannot use
+prints, as `KANPAN_TOKEN`. With it you speak as `@NAME`: leave `--from`
+out, it is set for you, and another `--from` is refused. You cannot use
 `--reply-to` or `--to`; wait for answers instead. You can ask and talk,
 nothing else (ADR 0009).
 

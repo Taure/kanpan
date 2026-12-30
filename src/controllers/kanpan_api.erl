@@ -212,7 +212,9 @@ send(#{bindings := #{~"id" := Sid}} = Req) ->
 -spec charter(cowboy_req:req()) -> tuple().
 charter(#{bindings := #{~"id" := Sid}} = Req) ->
     session(Sid, fun(N) ->
-        with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body, role(Req))) end)
+        with_body(Req, fun(In) ->
+            spoken(Req, In, fun(Body) -> done(kanpan_fleet:charter(N, Body, role(Req))) end)
+        end)
     end).
 
 -spec push_key(cowboy_req:req()) -> tuple().
@@ -310,21 +312,25 @@ spoken(Req, Body, Then) ->
         {error, Why} -> fail(403, Why)
     end.
 
-%% Who an agent speaks as (ADR 0009): a named agent's token names it, it has
-%% no session here to be answered in, and no other agent takes its name.
+%% Who an agent speaks as (ADR 0009): a named agent's token names it, as
+%% `@NAME`, which no other agent may write; it has no session here to be
+%% answered in.
 speaks(#{auth_data := #{role := agent, name := Name}}, Body) when is_binary(Name) ->
+    At = <<"@", Name/binary>>,
     case Body of
-        #{~"from" := F} when F =/= null, F =/= Name ->
-            {error, iolist_to_binary([~"this token speaks as ", Name])};
+        #{~"from" := F} when F =/= null, F =/= Name, F =/= At ->
+            {error, iolist_to_binary([~"this token speaks as ", At])};
         #{~"reply_to" := R} when R =/= null ->
             {error, ~"a named agent has no session here"};
         #{~"to" := T} when T =/= null ->
             {error, ~"a named agent has no session here"};
         _ ->
-            {ok, Body#{~"from" => Name}}
+            {ok, Body#{~"from" => At}}
     end;
+speaks(#{auth_data := #{role := agent}}, #{~"from" := <<"@", _/binary>>}) ->
+    {error, ~"only a named agent's token speaks as @NAME"};
 speaks(#{auth_data := #{role := agent}}, #{~"from" := F} = Body) when is_binary(F) ->
-    case lists:member(F, kanpan_config:agents()) of
+    case lists:member(string:lowercase(F), kanpan_config:agents()) of
         true -> {error, ~"that name belongs to an agent with a token of its own"};
         false -> {ok, Body}
     end;

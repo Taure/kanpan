@@ -25,19 +25,22 @@ ones the operator wants to know for sure.
   in kanpan's directory, as for devices. `kanpan agent add` again replaces
   it; `kanpan agent remove NAME` ends it; `kanpan agents` lists the names.
 - **The token names the agent.** A request with a named token speaks as
-  that name: kanpan sets `from` to it, and refuses a body that gives another
-  `from` with 403. The deck shows the name, so the operator sees which agent
-  asked or said what.
+  `@NAME`: kanpan sets `from` to it, and refuses a body that gives another
+  `from` with 403. Only a named token can write a `from` that starts with
+  `@`, so the deck's `@lab` is the lab and no look-alike.
 - **No session, no reach into one.** A named agent may not set `reply_to`
   on a card or `to` on a thread: it has no kanpan session, and those send
   the operator's words into one. It reads answers with `kanpan card --wait`
   and `kanpan thread read --wait`.
-- **Asks and talks, nothing else.** A named token reaches `/api/cards` and
-  `/api/threads` and nothing under any other path: not the state, the
-  fleet, spawns, goals or devices. Picks and the other card actions stay the
-  operator's.
-- **A name is the agent's.** An agent with the shared token may not use a
-  registered name as its `from` (403).
+- **Asks and talks, nothing else.** The cards and threads routes are their
+  own route group, guarded by `kanpan_auth:talk/1`; every other route's
+  guard refuses a named token. The route Nova matched decides, not the
+  path as written, so `..` in a path reaches nothing more. Not the state,
+  the fleet, spawns, goals or devices; picks and the other card actions stay
+  the operator's.
+- **A name is the agent's.** An agent with the shared token may not write a
+  `from` that starts with `@`, nor one that is a registered name in any
+  case (403).
 - **Names.** 1 to 48 of `a-z`, `0-9`, `.`, `_` and `-`, starting with a
   letter, so a name never reads as a session id, a flag or a path, and never
   `operator`.

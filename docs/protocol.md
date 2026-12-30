@@ -7,10 +7,11 @@ Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
 - `Authorization: Bearer <token>`. The operator token comes from
   `kanpan link`; the agent token is the file `agent.token` in kanpan's
   directory. A missing or wrong token gets 401.
-- A named agent's token (`kanpan agent add`, ADR 0009) reaches only
-  `/api/cards` and `/api/threads` (else 403). Its `from` is its name: a
-  body with another `from`, or with `reply_to` or `to`, gets 403. An agent
-  with the shared token gets 403 for a `from` that is a registered name.
+- A named agent's token (`kanpan agent add`, ADR 0009) reaches only the
+  cards and threads routes (else 403). Its `from` is `@NAME`: a body with
+  another `from`, or with `reply_to` or `to`, gets 403. An agent with the
+  shared token gets 403 for a `from` that starts with `@` or is a
+  registered name.
 - `Host` must be one kanpan serves (`127.0.0.1:<port>`, `localhost:<port>`,
   plus any in the `hosts` setting), or 421.
 - A request with a body must be `Content-Type: application/json` (else 415)

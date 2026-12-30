@@ -275,6 +275,7 @@ run({charter, #{session := N, purpose := P}}) ->
         {error, E} -> fail(E)
     end;
 run(mcp) ->
+    _ = token(agent),
     ok = kanpan_mcp:serve(),
     0;
 run(fleet) ->
@@ -489,11 +490,17 @@ url() ->
 %% any other uses the shared one in kanpan's directory.
 token(agent) ->
     case os:getenv("KANPAN_TOKEN") of
-        T when is_list(T), length(T) =:= 43 ->
+        false ->
+            _ = dir(),
+            kanpan_config:token(agent);
+        "" ->
+            _ = dir(),
+            kanpan_config:token(agent);
+        T when length(T) =:= 43 ->
             unicode:characters_to_binary(T);
         _ ->
-            _ = dir(),
-            kanpan_config:token(agent)
+            io:put_chars(standard_error, ~"KANPAN_TOKEN is set but is not a kanpan token\n"),
+            halt(1)
     end.
 
 dir() ->
