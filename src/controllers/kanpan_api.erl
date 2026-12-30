@@ -336,7 +336,7 @@ speaks(#{auth_data := #{role := agent, name := Name}}, Body) when is_binary(Name
 speaks(#{auth_data := #{role := agent}}, #{~"from" := <<"@", _/binary>>}) ->
     {error, ~"only a named agent's token speaks as @NAME"};
 speaks(#{auth_data := #{role := agent}}, #{~"from" := F} = Body) when is_binary(F) ->
-    case lists:member(string:lowercase(F), kanpan_config:agents()) of
+    case lists:keymember(string:lowercase(F), 1, kanpan_config:agents()) of
         true -> {error, ~"that name belongs to an agent with a token of its own"};
         false -> {ok, Body}
     end;

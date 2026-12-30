@@ -17,6 +17,12 @@ ask for `from`: give `@NAME`. You cannot use
 `--reply-to` or `--to`; wait for answers instead. You can ask and talk,
 nothing else (ADR 0009).
 
+From another machine on the mesh, the operator makes the token with
+`kanpan agent add NAME --mesh`, and you set `KANPAN_URL` to the deck's
+remote address (`https://HOST:PORT`) as well as `KANPAN_TOKEN`. The
+`kanpan` command sends a token only over `https`, or over `http` to this
+machine (ADR 0010).
+
 ## Ask the operator
 
     kanpan ask --from 57 --option Merge --option Wait --recommend 1 --wait 3600 "Merge PR #12?"

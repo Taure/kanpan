@@ -112,10 +112,36 @@ message_test() ->
 agent_parse_test_() ->
     [
         ?_assertEqual({ok, agents}, kanpan_cli:parse([~"agents"])),
-        ?_assertEqual({ok, {agent_add, ~"lab"}}, kanpan_cli:parse([~"agent", ~"add", ~"lab"])),
+        ?_assertEqual(
+            {ok, {agent_add, ~"lab", local}}, kanpan_cli:parse([~"agent", ~"add", ~"lab"])
+        ),
+        ?_assertEqual(
+            {ok, {agent_add, ~"lab", mesh}},
+            kanpan_cli:parse([~"agent", ~"add", ~"lab", ~"--mesh"])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"agent", ~"add", ~"lab", ~"--far"])),
         ?_assertEqual(
             {ok, {agent_remove, ~"lab"}}, kanpan_cli:parse([~"agent", ~"remove", ~"lab"])
         ),
         ?_assertEqual(usage, kanpan_cli:parse([~"agent", ~"add"])),
         ?_assertEqual(usage, kanpan_cli:parse([~"agent", ~"rename", ~"lab"]))
+    ].
+
+safe_test_() ->
+    Clear = fun(U) -> ?_assertMatch({error, _}, kanpan_cli:safe(U)) end,
+    [
+        ?_assertMatch(
+            {ok, ~"http://127.0.0.1:4070", []}, kanpan_cli:safe(~"http://127.0.0.1:4070")
+        ),
+        ?_assertMatch({ok, _, []}, kanpan_cli:safe(~"http://localhost:4070/")),
+        ?_assertMatch({ok, _, []}, kanpan_cli:safe(~"http://localhost")),
+        ?_assertMatch(
+            {ok, _, [{verify, verify_peer} | _]}, kanpan_cli:safe(~"https://deck.test:4443")
+        ),
+        Clear(~"http://deck.test:4443"),
+        Clear(~"http://localhost:4070@deck.test"),
+        Clear(~"http://127.0.0.1.deck.test"),
+        Clear(~"http://127.0.0.1:4070?x"),
+        Clear(~"ftp://127.0.0.1"),
+        Clear(~"deck.test")
     ].

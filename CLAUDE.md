@@ -91,7 +91,9 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   of the cards and threads route group. A new route goes in the group whose
   guard fits it. Keep `named` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named
-  interface, serves TLS only, and takes no agent token. `kanpan_auth` judges
+  interface, serves TLS only, and takes no agent token but a named one made
+  with `--mesh` (ADR 0010), on the cards and threads routes only. The CLI
+  sends a token only over https or to loopback; keep `safe_test_` passing. `kanpan_auth` judges
   a request by the listener's address: remote, loopback, or refused.
 
 ## Checks

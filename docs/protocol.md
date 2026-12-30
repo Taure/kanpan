@@ -21,7 +21,7 @@ Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
   an agent with 403.
 - On the remote listener (`remote.json`, ADR 0005) the only `Host` is the
   remote `host:port`, an `Origin` must be `https://host:port`, and only the
-  operator's and devices' tokens count.
+  operator's, devices' and mesh agents' tokens count (ADR 0010).
 
 ## Cards
 

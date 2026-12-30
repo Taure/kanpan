@@ -102,7 +102,9 @@ split holds only when agents are sandboxed away from kanpan's directory and
 the shikisha socket. [ADR 0005](docs/adr/0005-the-deck-on-a-phone.md) covers
 the phone: the mesh, pairing and what a push carries.
 [ADR 0009](docs/adr/0009-named-agent-tokens.md) gives an agent a token of its
-own, so the deck knows which agent asked.
+own, so the deck knows which agent asked;
+[ADR 0010](docs/adr/0010-named-agents-on-the-mesh.md) lets one made for it
+reach the deck over the mesh.
 
 ## Development
 
