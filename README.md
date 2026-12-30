@@ -32,6 +32,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **Goals.** Say what you want and what done means; kanpan opens a
   shikisha conductor for it and a thread to it. The goal shows the flows
   the conductor's proposals started, and you steer it by talking.
+- **The map.** The Map tab shows what is at work, repo by repo: each
+  goal with its conductor and the flows it started, the other flows by
+  what started them, and the sessions there.
 - **What got done.** The Done tab tells what the fleet's flows did since
   you last looked: started, pull requests opened, merged (and by which
   standing order), held, rejected, failed.
