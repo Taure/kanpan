@@ -42,7 +42,10 @@ checks_test() ->
     Checks =
         ~"pass\tci / CI OK\thttps://x\nfail\tci / Lint\thttps://y\npass\tci / Docs\thttps://z\n",
     Text = iolist_to_binary(kanpan_gate:text([{~"Checks", {checks, 1}, 400, Checks}])),
-    ~"\n\nChecks (checks-1.md):\n2 passed\nfail ci / Lint" = Text.
+    ~"\n\nChecks (checks-1.md):\n2 passed\nfail ci / Lint" = Text,
+    Shown = ~"pass ci / CI OK https://x\nfail ci / Lint https://y\npending ci / Docs\n",
+    ~"\n\nChecks (checks-1.md):\n1 passed\nfail ci / Lint\npending ci / Docs" =
+        iolist_to_binary(kanpan_gate:text([{~"Checks", {checks, 1}, 400, Shown}])).
 
 readable_test() ->
     ~"ok å" = kanpan_gate:readable(~"ok å"),
