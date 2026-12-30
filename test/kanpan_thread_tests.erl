@@ -164,3 +164,35 @@ says(T, N) ->
 -spec says(kanpan_thread:thread(), non_neg_integer(), binary()) -> kanpan_thread:thread().
 says(T, 0, _) -> T;
 says(T, N, From) -> says(kanpan_thread:said(T, From, ~"m", N), N - 1, From).
+
+goal_test() ->
+    In = #{
+        ~"title" => ~"Ship it",
+        ~"text" => ~"x",
+        ~"goal" => ~"  CI is green  ",
+        ~"flow" => 30,
+        ~"dir" => ~"/r/kanpan"
+    },
+    {ok, #{goal := ~"CI is green", flow := 30, dir := ~"/r/kanpan"} = T} =
+        kanpan_thread:new(In, operator, 1),
+    ?assertMatch({error, _}, kanpan_thread:new(In#{~"dir" => ~"r/kanpan"}, operator, 1)),
+    ?assertMatch(
+        {error, _},
+        kanpan_thread:new(
+            #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57", ~"dir" => ~"/r"}, agent, 1
+        )
+    ),
+    ?assertEqual({ok, T}, kanpan_thread:restore(kanpan_thread:fields(T))),
+    ?assertMatch(#{goal := ~"CI is green"}, kanpan_thread:summary(T)),
+    ?assertMatch(
+        {error, _}, kanpan_thread:new(In#{~"from" => ~"57", ~"to" => null}, agent, 1)
+    ),
+    ?assertMatch({error, _}, kanpan_thread:new(In#{~"goal" => ~" "}, operator, 1)),
+    ?assertMatch({error, _}, kanpan_thread:new(In#{~"goal" => 3}, operator, 1)),
+    ?assertMatch(#{to := 57}, kanpan_thread:routed(T, 57)).
+
+goal_text_test() ->
+    ?assertEqual(~"Ship it\n\nDone when: green", kanpan_goal:text(~"Ship it", ~"green", null)),
+    ?assertEqual(~"Why\n\nDone when: green", kanpan_goal:text(~"Ship it", ~"green", ~" Why ")),
+    ?assertEqual(~"Done when: green", kanpan_goal:text(null, ~"green", ~"")),
+    ?assertEqual(null, kanpan_goal:text(~"Ship it", null, null)).

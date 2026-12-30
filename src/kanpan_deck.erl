@@ -16,6 +16,7 @@ never reported are run again: delivery is at least once.
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
 -export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
 -export([thread_open/2, thread_say/3, thread_read/2, thread_close/3, thread/2, thread_await/3]).
+-export([goals/0, thread_route/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -175,6 +176,24 @@ thread_await(Id, After, Ms) ->
     Limit = min(Ms, ?MAX_AWAIT),
     told(gen_server:call(?MODULE, {thread_await, Id, After, Limit}, Limit + 5000)).
 
+-doc "The open goals (ADR 0008) that go to no session yet: each thread's id, its conductor's flow and directory.".
+-spec goals() -> [{binary(), pos_integer(), binary()}].
+goals() ->
+    call(goals).
+
+-doc """
+Sends goal `Id`'s messages to session `To`, the session the fleet read for
+the goal's conductor, with what the operator wrote so far. Only once: a
+goal that goes to a session never moves, since shikisha may give a flow's
+id to another flow after a restart.
+""".
+-spec thread_route(binary(), pos_integer()) -> ok | {error, term()}.
+thread_route(Id, To) ->
+    case gen_server:call(?MODULE, {thread_route, Id, To}) of
+        ok -> ok;
+        {error, _} = E -> E
+    end.
+
 -doc "Journal an event that is not about a card, such as a charter.".
 -spec record(map()) -> ok | {error, term()}.
 record(Event) ->
@@ -218,6 +237,7 @@ init(Path) ->
                 grace => grace()
             },
             Data1 = rearm(Data0),
+            resend(State),
             ?LOG_INFO(#{msg => ~"deck opened", events => length(Events)}),
             {ok, Data1};
         {error, Reason} ->
@@ -455,6 +475,45 @@ handle_call({thread_read, Id, N}, _From, #{state := S} = D) when is_binary(Id), 
         {error, not_found} ->
             {reply, {error, ~"no such thread"}, D}
     end;
+handle_call(goals, _From, #{state := S} = D) ->
+    {reply,
+        [
+            {Id, Flow, Dir}
+         || #{
+                id := Id,
+                status := open,
+                from := ~"operator",
+                goal := G,
+                flow := Flow,
+                dir := Dir,
+                to := undefined
+            } <-
+                kanpan_state:threads(S),
+            is_binary(G),
+            is_integer(Flow),
+            is_binary(Dir)
+        ],
+        D};
+handle_call({thread_route, Id, To}, _From, #{state := S} = D) when
+    is_binary(Id), is_integer(To), To > 0
+->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{status := open, from := ~"operator", goal := G, to := undefined}} when
+            is_binary(G)
+        ->
+            case append(#{~"type" => ~"thread.routed", ~"thread" => Id, ~"to" => To}, D) of
+                {ok, D1} ->
+                    {ok, #{messages := Ms} = T} = kanpan_state:thread(Id, state(D1)),
+                    _ = spawn(kanpan_act, say_all, [self(), Id, To, undelivered(T, To, Ms)]),
+                    {reply, ok, D1};
+                {error, _} = E ->
+                    {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, ok, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such thread"}, D}
+    end;
 handle_call({thread_close, Id, In, Who}, _From, #{state := S} = D) when is_binary(Id) ->
     case kanpan_state:thread(Id, S) of
         {ok, #{status := open, from := Opener}} ->
@@ -641,6 +700,23 @@ opened_thread(#{id := Id} = Thread, Who, D) ->
         {ok, D1} -> {reply, thread_now(Id, 0, D1), spoke(Id, 1, Who, D1)};
         {error, _} = E -> {reply, E, D}
     end.
+
+%% An operator's message the deck stopped before it knew was delivered is
+%% sent again: at least once, as a card's answer is.
+resend(S) ->
+    _ = [
+        spawn(kanpan_act, say_all, [self(), Id, To, undelivered(T, To, Ms)])
+     || #{id := Id, status := open, to := To, messages := Ms} = T <- kanpan_state:threads(S),
+        is_integer(To),
+        undelivered(T, To, Ms) =/= []
+    ],
+    ok.
+
+undelivered(T, To, Ms) ->
+    [
+        {N, kanpan_thread:note(T, To, Text)}
+     || #{n := N, from := ~"operator", text := Text, delivery := undefined} <- Ms
+    ].
 
 push(S) ->
     kanpan_push:opened(length(kanpan_state:open(S)), kanpan_state:unread(S)).

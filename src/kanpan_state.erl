@@ -125,6 +125,13 @@ apply(#{~"type" := ~"thread.delivered", ~"thread" := Id, ~"n" := N, ~"delivery" 
     is_integer(N), is_binary(D)
 ->
     talk(Id, S, fun(T) -> kanpan_thread:delivered(T, N, D) end);
+apply(#{~"type" := ~"thread.routed", ~"thread" := Id, ~"to" := To}, S) when
+    is_integer(To), To > 0
+->
+    talk(Id, S, fun
+        (#{status := open} = T) -> kanpan_thread:routed(T, To);
+        (T) -> T
+    end);
 apply(#{~"type" := ~"thread.read", ~"thread" := Id, ~"n" := N}, S) when is_integer(N) ->
     talk(Id, S, fun(T) -> kanpan_thread:read(T, N) end);
 apply(#{~"type" := ~"thread.closed", ~"thread" := Id}, #{threads := Ts, shut := Shut} = S) ->

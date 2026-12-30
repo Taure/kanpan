@@ -484,6 +484,7 @@
     if (talk.id) {
       const t = threads.find((x) => x.id === talk.id);
       if (t && t.count !== talk.count && state.tab === "talk") loadThread();
+      else if (t) renderWork(t);
     }
   }
 
@@ -494,7 +495,7 @@
         t.unread ? el("span", { class: "count" }, String(t.unread)) : null,
         el("span", { class: "state " + t.status }, t.status)),
       el("div", { class: "sub" },
-        "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
+        (t.goal ? "goal · " : "") + "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
         " · " + t.count + (t.count === 1 ? " message" : " messages") + " · " + ago(lastAt(t))));
   }
 
@@ -525,6 +526,7 @@
         t.to ? el("span", { class: "chip" }, "to session " + t.to) : null,
         t.flow ? el("span", { class: "chip" }, "flow #" + t.flow) : null,
         el("span", { class: "chip" }, t.status));
+      renderWork(t);
       const box = $("talk-messages");
       box.replaceChildren(...t.messages.map((m) =>
         el("div", { class: "msg " + (m.from === "operator" ? "mine" : "theirs") },
@@ -556,6 +558,42 @@
       await api("POST", "/api/threads/" + encodeURIComponent(talk.id) + "/close", {});
       await loadThread();
     } catch (err) { toast(err.message); }
+  });
+
+  // A goal's conductor and the flows its proposals started.
+  function renderWork(t) {
+    const panel = $("talk-goal");
+    panel.classList.toggle("hidden", !t.goal);
+    if (!t.goal) return;
+    $("talk-done").textContent = t.goal;
+    const flows = (state.data && state.data.fleet.flows) || [];
+    const mine = flows.filter((f) => f.id === t.flow || f.parent === t.flow).sort((a, b) => a.id - b.id);
+    const work = $("talk-work");
+    work.replaceChildren();
+    if (!mine.length) work.append(el("p", { class: "hint" }, "Nothing started yet."));
+    mine.forEach((f) =>
+      work.append(el("div", { class: "session" },
+        el("div", { class: "head" },
+          el("span", { class: "id" }, "#" + f.id),
+          el("span", { class: "title" }, f.id === t.flow ? "conductor" : f.kind),
+          el("span", { class: "state " + f.state }, f.state)),
+        el("div", { class: "sub" }, (f.reason ? f.reason + " · " : "") + "$" + f.cost.toFixed(2)),
+        prLink(f.pr))));
+  }
+
+  $("goal-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const body = { title: f.title.value.trim(), goal: f.goal.value.trim(), dir: f.dir.value.trim() };
+    if (f.text.value.trim()) body.text = f.text.value.trim();
+    $("goal-msg").textContent = "Starting the conductor…";
+    try {
+      const t = await api("POST", "/api/goals", body);
+      e.target.reset();
+      $("goal-msg").textContent = "";
+      $("new-goal").open = false;
+      showThread(t.id);
+    } catch (err) { $("goal-msg").textContent = err.message; }
   });
 
   function startTalk(session) {

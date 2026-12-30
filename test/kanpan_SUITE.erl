@@ -16,6 +16,8 @@
     ordered/1,
     done/1,
     talk/1,
+    goal/1,
+    resend/1,
     spawn/1,
     reaper/1,
     lineage/1,
@@ -42,6 +44,8 @@ all() ->
         ordered,
         done,
         talk,
+        goal,
+        resend,
         spawn,
         reaper,
         lineage,
@@ -78,6 +82,8 @@ init_per_testcase(_Case, Config) ->
         "  flows) cat $D/flows 2>/dev/null || true ;;\n",
         "  show) printf 'r7 Bash\\n  command: rm -rf x\\n' ;;\n",
         "  new) [ -f $D/slow ] && sleep 5; echo 99 ;;\n",
+        "  conduct) echo 30 ;;\n",
+        "  send) [ -f $D/slowsend ] && sleep 3; true ;;\n",
         "esac\n"
     ]),
     ok = file:change_mode(Script, 8#700),
@@ -562,6 +568,84 @@ talk(_Config) ->
     {400, _} = post(agent, MinePath, #{from => ~"operator"}),
     {400, _} = post(agent, MinePath, #{from => ~"57"}),
     {200, #{~"status" := ~"closed"}} = post(operator, MinePath, #{}).
+
+%% A goal opens a conductor under a root and a thread that goes, once, to
+%% the session of that conductor as the fleet reads it: a flow of kind
+%% conduct, with the goal's flow id, in the goal's directory. What the
+%% operator wrote so far goes there. The flows its proposals start are
+%% listed by their parent.
+goal(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    Repo = <<Root/binary, "/repo">>,
+    Flows = filename:join(?config(fake, Config), "flows"),
+    Spec = #{title => ~"Ship threads", goal => ~"PR merged", dir => Repo},
+    {403, _} = post(agent, "/api/goals", Spec),
+    {400, _} = post(operator, "/api/goals", Spec#{dir => ~"/etc"}),
+    {400, _} = post(operator, "/api/goals", maps:remove(goal, Spec)),
+    {400, _} = post(operator, "/api/threads", Spec#{text => ~"x"}),
+    {400, _} = post(operator, "/api/threads", #{title => ~"T", text => ~"x", dir => Repo}),
+    nomatch = binary:match(log(), ~"conduct"),
+    {201, #{~"id" := Id, ~"flow" := 30, ~"to" := null, ~"goal" := ~"PR merged", ~"dir" := Repo}} =
+        post(operator, "/api/goals", Spec),
+    {match, _} = re:run(log(), <<"conduct ", Repo/binary, "\n">>),
+    Path = "/api/threads/" ++ binary_to_list(Id),
+    {200, #{~"count" := 2}} = post(operator, Path ++ "/say", #{text => ~"Start small"}),
+    Line = fun(Kind, Dir, Author) ->
+        [
+            ~"30\ttalking\t1\t-\t",
+            Dir,
+            ~"\t",
+            Author,
+            ~"\tvibe\t/d/c\t",
+            Kind,
+            ~"\t-\t-\t1\t0.01\t5\tsmall\tm\tm\t1\t-\t-\n"
+        ]
+    end,
+    Child =
+        ~"31\tauthoring\t1\t-\t/d\topencode:58\tvibe\t/d/b\tbuild\tflow/31\t-\t1\t0.02\t5\tsmall\tm\tm\t1\t-\t30\n",
+    ok = file:write_file(Flows, [Line(~"build", Repo, ~"opencode:56"), Child]),
+    wait_until(fun state/0, fun(#{~"fleet" := #{~"flows" := Fs}}) -> length(Fs) =:= 2 end),
+    ok = file:write_file(Flows, [Line(~"conduct", ~"/elsewhere", ~"vibe:56"), Child]),
+    timer:sleep(1500),
+    {200, #{~"to" := null}} = get(operator, Path),
+    ok = file:write_file(Flows, [Line(~"conduct", Repo, ~"vibe:57"), Child]),
+    wait_until(
+        fun() -> get(operator, Path) end,
+        fun({200, #{~"to" := To, ~"messages" := Ms}}) ->
+            To =:= 57 andalso
+                [~"sent", ~"sent"] =:= [D || #{~"from" := ~"operator", ~"delivery" := D} <- Ms]
+        end
+    ),
+    Log = log(),
+    {_, _} = binary:match(Log, <<"send 57 The operator writes in kanpan thread ", Id/binary>>),
+    {_, _} = binary:match(Log, ~"Done when: PR merged"),
+    {_, _} = binary:match(Log, ~"Start small"),
+    nomatch = binary:match(Log, ~"send 56"),
+    #{~"fleet" := #{~"flows" := Listed}} = state(),
+    [30, 31] = [F || #{~"id" := F, ~"parent" := P} <- Listed, F =:= 30 orelse P =:= 30],
+    {200, _} = post(agent, Path ++ "/say", #{text => ~"Proposed a build", from => ~"57"}),
+    {400, _} = post(agent, Path ++ "/say", #{text => ~"me", from => ~"58"}),
+    ok = file:write_file(Flows, Line(~"conduct", Repo, ~"vibe:59")),
+    timer:sleep(1500),
+    {200, #{~"to" := 57}} = get(operator, Path),
+    {200, _} = post(operator, Path ++ "/say", #{text => ~"Carry on"}),
+    wait_until(fun log/0, fun(L) -> binary:match(L, ~"send 57 The operator") =/= nomatch end),
+    nomatch = binary:match(log(), ~"send 59").
+
+%% An operator's message the deck stopped before it knew was delivered is
+%% sent again when it starts.
+resend(Config) ->
+    Slow = filename:join(?config(fake, Config), "slowsend"),
+    ok = file:write_file(Slow, ~""),
+    {201, #{~"id" := Id}} =
+        post(operator, "/api/threads", #{title => ~"T", text => ~"Again please", to => 57}),
+    ok = application:stop(kanpan),
+    ok = file:delete(Slow),
+    {ok, _} = application:ensure_all_started(kanpan),
+    wait_until(
+        fun() -> get(operator, "/api/threads/" ++ binary_to_list(Id)) end,
+        fun({200, #{~"messages" := [#{~"delivery" := D}]}}) -> D =:= ~"sent" end
+    ).
 
 state() ->
     {200, S} = get(operator, "/api/state"),

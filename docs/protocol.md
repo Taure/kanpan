@@ -74,8 +74,11 @@ it got there. The state keeps the 200 last messages of each thread.
 | POST | `/threads/:id/say` | both | Body: `text`, and for an agent `from`. An agent speaks only in a thread it opened or one sent to its session, and at most 20 times since the operator last did. |
 | POST | `/threads/:id/read` | operator | Body: `n`. The operator has read up to message `n`. |
 | POST | `/threads/:id/close` | both | The operator, or the agent that opened it (`from`). |
+| POST | `/goals` | operator | A goal (ADR 0008). Body: `title`, `goal` (what done means), `dir` (under a root), optional `text`. Opens a conductor with `shikisha conduct` and a thread with `goal`, `dir` and `flow` set; 201 with the thread. Its `to` is set once, when the fleet reads the conductor's session. `POST /threads` refuses `goal` and `dir`. |
 
-`/state` lists every thread kept, without messages, under `deck.threads`.
+`/state` lists every thread kept, without messages, under `deck.threads`,
+and the flows under `fleet.flows`, each with the `session` of its author
+and the `parent` conductor that started it.
 
 ## Screen
 

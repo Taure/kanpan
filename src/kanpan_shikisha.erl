@@ -13,7 +13,7 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
 
 -export([sessions/0, flows/0, show/1]).
 -export([new/1, send/2, title/2, close/1, allow/2, deny/3]).
--export([approve/1, reject/2, back/2, merge/1, hold/1]).
+-export([approve/1, reject/2, back/2, merge/1, hold/1, conduct/1]).
 -export([program/0, parse_sessions/1, parse_flows/1, run/2]).
 
 -export_type([session/0, flow/0]).
@@ -46,7 +46,9 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
     pr := binary(),
     turns := non_neg_integer(),
     cost := float(),
-    order := binary()
+    order := binary(),
+    session := pos_integer() | undefined,
+    parent := pos_integer() | undefined
 }.
 
 -define(MAX_OUT, 1048576).
@@ -126,6 +128,18 @@ merge(Flow) ->
 -spec hold(pos_integer()) -> ok | {error, binary()}.
 hold(Flow) ->
     done(run([~"flow", ~"hold", integer_to_binary(Flow)], ?TIMEOUT)).
+
+-doc """
+Opens a conductor in `Dir`, a path the caller resolved and checked against
+the roots, and gives the flow's id. It starts without a task: the goal
+comes to its session as the first message of a thread.
+""".
+-spec conduct(binary()) -> {ok, pos_integer()} | {error, binary()}.
+conduct(<<"/", _/binary>> = Dir) ->
+    case run([~"conduct", Dir], ?TIMEOUT) of
+        {ok, Out} -> number(Out);
+        {error, _} = E -> E
+    end.
 
 -spec back(pos_integer(), binary()) -> ok | {error, binary()}.
 back(Flow, Text) ->
@@ -272,7 +286,9 @@ flow([
                 pr => dash(Pr),
                 turns => T,
                 cost => C,
-                order => order(Rest)
+                order => order(Rest),
+                session => role_session(Author),
+                parent => parent(Rest)
             }};
         _ ->
             error
@@ -284,6 +300,27 @@ flow(_) ->
 %% shikisha: `held`, `by:NAME` or `merge:NAME@UNIX`; empty for none.
 order([_Seconds, _Size, _Author, _Reviewer, _Tokens, Order | _]) -> dash(Order);
 order(_) -> <<>>.
+
+%% The conductor whose proposal started the flow, the field after the order.
+parent([_Seconds, _Size, _Author, _Reviewer, _Tokens, _Order, Parent | _]) ->
+    case int(Parent) of
+        {ok, N} when N > 0 -> N;
+        _ -> undefined
+    end;
+parent(_) ->
+    undefined.
+
+%% The session of a role, written `agent:session`.
+role_session(Role) ->
+    case binary:split(Role, ~":") of
+        [_, Id] ->
+            case int(Id) of
+                {ok, N} when N > 0 -> N;
+                _ -> undefined
+            end;
+        _ ->
+            undefined
+    end.
 
 lines(Out) ->
     [L || L <- binary:split(Out, ~"\n", [global]), L =/= <<>>].
