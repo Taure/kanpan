@@ -9,7 +9,8 @@ request with a body must be `application/json` and, if it carries an
 `Origin`, come from that same host.
 
 On the remote listener (`kanpan_remote`) only the operator's rights count,
-`Host` must be the remote host and port, and an `Origin` must be its
+and a named agent's made for the mesh (ADR 0010); `Host` must be the remote
+host and port, and an `Origin` must be its
 `https` origin. Pairing there needs no token, only those checks.
 """.
 
@@ -52,19 +53,22 @@ guard(Req, Roles, Named) ->
                 {ok, agent} ->
                     {true, #{role => agent, device => none, name => none, remote => Remote}};
                 error ->
-                    named(Token, lists:member(agent, Allowed), Named, Remote)
+                    named(Token, lists:member(agent, Roles), Named, Remote)
             end;
         Refused ->
             Refused
     end.
 
 %% A named agent (ADR 0009) asks and talks: only the routes `talk/1` guards,
-%% as Nova matched them, so no spelling of a path reaches another.
+%% as Nova matched them, so no spelling of a path reaches another. On the
+%% remote listener only one made for the mesh counts (ADR 0010).
 named(Token, true, Named, Remote) ->
     case kanpan_config:agent(Token) of
-        {ok, Name} when Named =:= named ->
+        {ok, _, local} when Remote ->
+            refuse(401, ~"a valid token is required");
+        {ok, Name, _} when Named =:= named ->
             {true, #{role => agent, device => none, name => Name, remote => Remote}};
-        {ok, _} ->
+        {ok, _, _} ->
             refuse(403, ~"a named agent asks and talks; nothing else");
         none ->
             refuse(401, ~"a valid token is required")

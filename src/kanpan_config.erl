@@ -29,7 +29,7 @@ split hold (docs/adr/0002).
     name/1,
     agent/1,
     agents/0,
-    add_agent/1,
+    add_agent/2,
     remove_agent/1,
     agent_name/1,
     keep/2,
@@ -44,11 +44,12 @@ split hold (docs/adr/0002).
     cli_env/0
 ]).
 
--export_type([role/0]).
+-export_type([role/0, reach/0]).
 
 -include_lib("kernel/include/file.hrl").
 
 -type role() :: operator | agent.
+-type reach() :: local | mesh.
 
 -spec dir() -> binary().
 dir() ->
@@ -215,47 +216,52 @@ unlink(Name) ->
         _ -> {error, ~"no such device"}
     end.
 
--doc "The named agent a token belongs to (ADR 0009), or `none` for any other token.".
--spec agent(binary()) -> {ok, binary()} | none.
+-doc """
+The named agent a token belongs to (ADR 0009), and whether it may also
+come over the mesh (ADR 0010), or `none` for any other token.
+""".
+-spec agent(binary()) -> {ok, binary(), reach()} | none.
 agent(Presented) when is_binary(Presented), byte_size(Presented) =:= 43 ->
     Hash = hex(Presented),
-    case [N || {N, H} <- agent_hashes(), crypto:hash_equals(H, Hash)] of
-        [Name | _] -> {ok, Name};
+    case [{N, R} || {N, H, R} <- agent_hashes(), crypto:hash_equals(H, Hash)] of
+        [{Name, Reach} | _] -> {ok, Name, Reach};
         [] -> none
     end;
 agent(_) ->
     none.
 
--doc "The named agents.".
--spec agents() -> [binary()].
+-doc "The named agents and where each may come from.".
+-spec agents() -> [{binary(), reach()}].
 agents() ->
-    [N || {N, _} <- agent_hashes()].
+    [{N, R} || {N, _, R} <- agent_hashes()].
 
 agent_hashes() ->
     Dir = filename:join(dir(), ~"agents"),
     case file:list_dir(Dir) of
         {ok, Files} ->
             [
-                {Name, Hex}
+                {Name, Hex, Reach}
              || F <- Files,
                 {ok, Name} <- [agent_stem(path(F))],
-                {ok, Hex} <- [hash_file(filename:join(Dir, F))]
+                {ok, Hex, Reach} <- [hash_file(filename:join(Dir, F))]
             ];
         {error, _} ->
             []
     end.
 
-%% Only a regular file, and only its first 64 bytes: a planted link, FIFO or
-%% huge file cannot stall a request.
+%% Only a regular file, and only its first 70 bytes: a planted link, FIFO or
+%% huge file cannot stall a request. The hash, then ` mesh` for an agent that
+%% may also come over the mesh.
 hash_file(Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = regular}} ->
             case file:open(Path, [read, raw, binary]) of
                 {ok, Fd} ->
-                    Read = file:read(Fd, 64),
+                    Read = file:read(Fd, 70),
                     ok = file:close(Fd),
                     case Read of
-                        {ok, <<Hex:64/binary>>} -> {ok, Hex};
+                        {ok, <<Hex:64/binary>>} -> {ok, Hex, local};
+                        {ok, <<Hex:64/binary, " mesh">>} -> {ok, Hex, mesh};
                         _ -> error
                     end;
                 {error, _} ->
@@ -298,10 +304,11 @@ agent_name(_) ->
 -doc """
 A new token for the agent `Name`, whose hash replaces that agent's old one.
 Only the hash is kept; the token reaches the operator once, from
-`kanpan agent add`.
+`kanpan agent add`. With `mesh` the token also works on the remote
+listener (ADR 0010).
 """.
--spec add_agent(binary()) -> {ok, binary()} | {error, binary()}.
-add_agent(Name) ->
+-spec add_agent(binary(), reach()) -> {ok, binary()} | {error, binary()}.
+add_agent(Name, Reach) ->
     case agent_name(Name) of
         true ->
             Token = fresh(),
@@ -309,7 +316,12 @@ add_agent(Name) ->
             ok = filelib:ensure_path(Dir),
             ok = file:change_mode(dir(), 8#700),
             ok = file:change_mode(Dir, 8#700),
-            _ = write(filename:join(Dir, <<Name/binary, ".sha256">>), hex(Token)),
+            Mark =
+                case Reach of
+                    local -> ~"";
+                    mesh -> ~" mesh"
+                end,
+            _ = write(filename:join(Dir, <<Name/binary, ".sha256">>), [hex(Token), Mark]),
             {ok, Token};
         false ->
             {error, ~"an agent name is 1 to 48 of a-z, 0-9, . _ and -, starting with a letter"}

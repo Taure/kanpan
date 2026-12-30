@@ -4,7 +4,8 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted.
+Accepted. Amended by ADR 0010: a token made with `--mesh` also counts on
+the remote listener.
 
 ## Context
 

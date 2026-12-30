@@ -11,7 +11,8 @@ Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
   cards and threads routes (else 403). Its `from` is `@NAME`: a body with
   another `from`, or with `reply_to` or `to`, gets 403. An agent with the
   shared token gets 403 for a `from` that starts with `@` or is a
-  registered name.
+  registered name. A named agent reads only the cards and threads it
+  opened (else 404).
 - `Host` must be one kanpan serves (`127.0.0.1:<port>`, `localhost:<port>`,
   plus any in the `hosts` setting), or 421.
 - A request with a body must be `Content-Type: application/json` (else 415)
@@ -21,7 +22,7 @@ Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
   an agent with 403.
 - On the remote listener (`remote.json`, ADR 0005) the only `Host` is the
   remote `host:port`, an `Origin` must be `https://host:port`, and only the
-  operator's and devices' tokens count.
+  operator's, devices' and mesh agents' tokens count (ADR 0010).
 
 ## Cards
 

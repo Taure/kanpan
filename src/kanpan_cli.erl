@@ -19,7 +19,7 @@ withdrawn, 3 when a wait ran out, 1 on any error.
 -export([main/1, parse/1, call/3]).
 
 -ifdef(TEST).
--export([message/1]).
+-export([message/1, safe/1, bearer/1]).
 -endif.
 
 -define(USAGE,
@@ -38,7 +38,7 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan link\n"
     "       kanpan devices\n"
     "       kanpan unlink NAME\n"
-    "       kanpan agent add NAME                 a token of its own for an agent; printed once\n"
+    "       kanpan agent add NAME [--mesh]        a token of its own for an agent; printed once\n"
     "       kanpan agent remove NAME\n"
     "       kanpan agents\n"
 ).
@@ -113,7 +113,9 @@ parse([~"unlink", Name]) ->
 parse([~"agents"]) ->
     {ok, agents};
 parse([~"agent", ~"add", Name]) ->
-    {ok, {agent_add, Name}};
+    {ok, {agent_add, Name, local}};
+parse([~"agent", ~"add", Name, ~"--mesh"]) ->
+    {ok, {agent_add, Name, mesh}};
 parse([~"agent", ~"remove", Name]) ->
     {ok, {agent_remove, Name}};
 parse(_) ->
@@ -308,11 +310,20 @@ run(devices) ->
     0;
 run(agents) ->
     _ = dir(),
-    [say([A, $\n]) || A <- kanpan_config:agents()],
+    [
+        say([
+            A,
+            case R of
+                mesh -> ~" (also over the mesh)\n";
+                local -> ~"\n"
+            end
+        ])
+     || {A, R} <- kanpan_config:agents()
+    ],
     0;
-run({agent_add, Name}) ->
+run({agent_add, Name, Reach}) ->
     _ = dir(),
-    case kanpan_config:add_agent(Name) of
+    case kanpan_config:add_agent(Name, Reach) of
         {ok, Token} ->
             say([Token, $\n]),
             io:put_chars(standard_error, [
@@ -454,15 +465,62 @@ answer(#{~"status" := _}) ->
 -doc "One request to the deck with the agent token, and its JSON answer or why there is none.".
 -spec call(get | post, binary(), dynamic()) -> {ok, map()} | {error, binary()}.
 call(Method, Path, Body) ->
-    Url = binary_to_list(iolist_to_binary([url(), Path])),
-    Headers = [{"authorization", "Bearer " ++ binary_to_list(token(agent))}],
+    case safe(url()) of
+        {ok, Base, Tls} ->
+            request(Method, binary_to_list(iolist_to_binary([Base, Path])), Body, Tls);
+        {error, E} ->
+            {error, E}
+    end.
+
+-doc """
+Whether a token may go to `Url`: over `https`, with the certificate checked
+against the system's CAs and the name, or over `http` only to this machine.
+""".
+-spec safe(binary()) -> {ok, binary(), [ssl:tls_client_option()]} | {error, binary()}.
+safe(<<"https://", _/binary>> = Url) ->
+    {ok, Url, [
+        {verify, verify_peer},
+        {cacerts, public_key:cacerts_get()},
+        {versions, ['tlsv1.3']},
+        {customize_hostname_check, [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]}
+    ]};
+safe(<<"http://", Rest/binary>> = Url) ->
+    [Authority | _] = binary:split(Rest, ~"/"),
+    case re:run(Authority, ~"^(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?\\z", [{capture, none}]) of
+        match ->
+            {ok, Url, []};
+        nomatch ->
+            {error,
+                ~"KANPAN_URL must be https, or http to this machine: a token is never sent in the clear"}
+    end;
+safe(_) ->
+    {error, ~"KANPAN_URL must start with https:// or http://"}.
+
+request(Method, Url, Body, Tls) ->
+    case bearer(Tls) of
+        {ok, Token} -> send(Method, Url, Body, Tls, Token);
+        {error, _} = E -> E
+    end.
+
+%% The shared token never leaves this machine: over https only a named
+%% agent's own token is sent (ADR 0010).
+bearer([]) ->
+    {ok, token(agent)};
+bearer(_) ->
+    case os:getenv("KANPAN_TOKEN") of
+        T when is_list(T), length(T) =:= 43 -> {ok, unicode:characters_to_binary(T)};
+        _ -> {error, ~"over https only a named agent's KANPAN_TOKEN is sent"}
+    end.
+
+send(Method, Url, Body, Tls, Token) ->
+    Headers = [{"authorization", "Bearer " ++ binary_to_list(Token)}],
     Req =
         case Body of
             none -> {Url, Headers};
             _ -> {Url, Headers, "application/json", iolist_to_binary(json:encode(Body))}
         end,
     case
-        httpc:request(Method, Req, [{timeout, 60000}, {autoredirect, false}], [
+        httpc:request(Method, Req, [{timeout, 60000}, {autoredirect, false}, {ssl, Tls}], [
             {body_format, binary}
         ])
     of
