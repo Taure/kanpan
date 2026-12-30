@@ -58,6 +58,22 @@ parent_test() ->
         ~"22\tat_gate\t1\tready\t/d\topencode:x\tvibe\t/d/f\tbuild\tflow/22\t-\t3\t0.50\t60\tsmall\tm\tm\t10\t-\t-3\n",
     ?assertMatch([#{parent := undefined, session := undefined}], kanpan_shikisha:parse_flows(Bad)).
 
+%% When a flow started is read from the name of its directory.
+started_test() ->
+    Line = fun(FlowDir) ->
+        <<"20\tdone\t1\tmerged\t/d\tpi\tvibe\t", FlowDir/binary,
+            "\tbuild\tflow/20\t-\t3\t0.50\t60\tsmall\tm\tm\t10\t-\n">>
+    end,
+    [#{started := At}] = kanpan_shikisha:parse_flows(
+        Line(~"/d/.shikisha/flows/20261230-171759-28")
+    ),
+    [Utc | _] = calendar:local_time_to_universal_time_dst({{2026, 12, 30}, {17, 17, 59}}),
+    ?assertEqual((calendar:datetime_to_gregorian_seconds(Utc) - 62167219200) * 1000, At),
+    ?assertMatch([#{started := undefined}], kanpan_shikisha:parse_flows(Line(~"/d/f"))),
+    ?assertMatch(
+        [#{started := undefined}], kanpan_shikisha:parse_flows(Line(~"/d/20261399-171759-28"))
+    ).
+
 %% A newer shikisha says last what a standing order does with the flow.
 order_test() ->
     Line = fun(Order) ->

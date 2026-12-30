@@ -211,7 +211,7 @@ thread_act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_bin
 
 -spec fleet(cowboy_req:req()) -> tuple().
 fleet(_Req) ->
-    {json, 200, #{}, kanpan_fleet:snapshot()}.
+    {json, 200, #{}, (kanpan_fleet:snapshot())#{roots => kanpan_config:roots()}}.
 
 -spec new(cowboy_req:req()) -> tuple().
 new(Req) ->

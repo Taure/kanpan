@@ -48,7 +48,8 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
     cost := float(),
     order := binary(),
     session := pos_integer() | undefined,
-    parent := pos_integer() | undefined
+    parent := pos_integer() | undefined,
+    started := non_neg_integer() | undefined
 }.
 
 -define(MAX_OUT, 1048576).
@@ -269,7 +270,7 @@ parse_flows(Out) ->
     [F || Line <- lines(Out), {ok, F} <- [flow(binary:split(Line, ~"\t", [global]))]].
 
 flow([
-    Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, Turns, Cost | Rest
+    Id, State, Round, Reason, Dir, Author, Reviewer, FlowDir, Kind, Branch, Pr, Turns, Cost | Rest
 ]) ->
     case {int(Id), int(Round), int(Turns), money(Cost)} of
         {{ok, N}, {ok, R}, {ok, T}, {ok, C}} when N > 0 ->
@@ -288,13 +289,34 @@ flow([
                 cost => C,
                 order => order(Rest),
                 session => role_session(Author),
-                parent => parent(Rest)
+                parent => parent(Rest),
+                started => started(FlowDir)
             }};
         _ ->
             error
     end;
 flow(_) ->
     error.
+
+%% When the flow started, in Unix milliseconds, read from the name shikisha
+%% gives its directory: `YYYYMMDD-HHMMSS-ID`, in local time.
+-spec started(binary()) -> non_neg_integer() | undefined.
+started(FlowDir) ->
+    case filename:basename(FlowDir) of
+        <<Y:4/binary, Mo:2/binary, D:2/binary, "-", H:2/binary, Mi:2/binary, S:2/binary, "-",
+            _/binary>> ->
+            try
+                [Y1, Mo1, D1, H1, Mi1, S1] = [binary_to_integer(B) || B <- [Y, Mo, D, H, Mi, S]],
+                Local = {{Y1, Mo1, D1}, {H1, Mi1, S1}},
+                true = calendar:valid_date(element(1, Local)),
+                [Utc | _] = calendar:local_time_to_universal_time_dst(Local),
+                (calendar:datetime_to_gregorian_seconds(Utc) - 62167219200) * 1000
+            catch
+                _:_ -> undefined
+            end;
+        _ ->
+            undefined
+    end.
 
 %% What a standing order does with the flow, the last field of a newer
 %% shikisha: `held`, `by:NAME` or `merge:NAME@UNIX`; empty for none.

@@ -32,9 +32,11 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **Goals.** Say what you want and what done means; kanpan opens a
   shikisha conductor for it and a thread to it. The goal shows the flows
   the conductor's proposals started, and you steer it by talking.
-- **The map.** The Map tab shows what is at work, repo by repo: each
-  goal with its conductor and the flows it started, the other flows by
-  what started them, and the sessions there.
+- **The fleet.** The Fleet tab shows what is at work, project by
+  project: each goal with its conductor and the flows it started, the
+  other flows, the sessions doing them, and what finished in the last
+  day. A flow's worktree counts as its repo. Tap a session to message,
+  talk to, charter or retire it.
 - **Voice.** A Speak button by the Talk boxes turns speech into text on
   this machine with whisper.cpp and KB-Whisper; no audio leaves it, and
   the text waits in the box until you send it.

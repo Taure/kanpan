@@ -753,7 +753,11 @@ view(#{sessions := Sessions, flows := Flows, seen := Seen, error := Error, at :=
          || #{id := N} = S <- Sessions
         ],
         flows => [
-            F#{session => null_if(maps:get(session, F)), parent => null_if(maps:get(parent, F))}
+            F#{
+                session => null_if(maps:get(session, F)),
+                parent => null_if(maps:get(parent, F)),
+                started => null_if(maps:get(started, F, undefined))
+            }
          || F <- Flows
         ],
         error => null_if(Error),
