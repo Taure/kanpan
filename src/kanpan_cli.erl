@@ -16,7 +16,7 @@ Exit status: 0 on an answer or success, 2 when the card was dismissed or
 withdrawn, 3 when a wait ran out, 1 on any error.
 """.
 
--export([main/1, parse/1]).
+-export([main/1, parse/1, call/3]).
 
 -ifdef(TEST).
 -export([message/1]).
@@ -33,6 +33,7 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan spawn --from ID --purpose TEXT --dir DIR [--agent AGENT] [--model MODEL] [--title TEXT] TASK\n"
     "       kanpan done --session N [--from ID] [--reason TEXT]\n"
     "       kanpan charter --session N PURPOSE\n"
+    "       kanpan mcp                            an MCP server on stdio: ask and talk as tools\n"
     "       kanpan fleet\n"
     "       kanpan link\n"
     "       kanpan devices\n"
@@ -52,7 +53,9 @@ main(Args) ->
     end.
 
 -doc "The command the words ask for, or `usage`.".
--spec parse([binary()]) -> {ok, tuple() | fleet | link | devices} | usage.
+-spec parse([binary()]) -> {ok, tuple() | fleet | link | devices | mcp} | usage.
+parse([~"mcp"]) ->
+    {ok, mcp};
 parse([~"ask" | Rest]) ->
     case flags(Rest, #{options => []}) of
         {Opts, [Title | Tail]} -> {ok, {ask, Opts#{title => join([Title | Tail])}}};
@@ -262,6 +265,9 @@ run({charter, #{session := N, purpose := P}}) ->
         {ok, _} -> 0;
         {error, E} -> fail(E)
     end;
+run(mcp) ->
+    ok = kanpan_mcp:serve(),
+    0;
 run(fleet) ->
     case call(get, ~"/api/fleet", none) of
         {ok, #{~"sessions" := Sessions}} ->
@@ -411,6 +417,8 @@ answer(#{~"status" := _}) ->
     say(~"no answer yet\n"),
     3.
 
+-doc "One request to the deck with the agent token, and its JSON answer or why there is none.".
+-spec call(get | post, binary(), dynamic()) -> {ok, map()} | {error, binary()}.
 call(Method, Path, Body) ->
     Url = binary_to_list(iolist_to_binary([url(), Path])),
     Headers = [{"authorization", "Bearer " ++ binary_to_list(token(agent))}],

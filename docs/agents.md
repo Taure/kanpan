@@ -76,6 +76,28 @@ This asks the operator to retire the session. Run it when the purpose is
 met; a session that sits idle past its limit is proposed for retirement
 anyway.
 
+## As MCP tools
+
+`kanpan mcp` is a stdio MCP server with the same requests as tools, so an
+agent asks and talks without a shell command to allow:
+
+| Tool | Does |
+|---|---|
+| `ask` | `kanpan ask`; `wait` up to 50 seconds |
+| `card` | `kanpan card`; `wait` up to 50 seconds |
+| `thread_open` | `kanpan thread open` |
+| `thread_say` | `kanpan thread say` |
+| `thread_read` | `kanpan thread read`, one JSON object a line; `wait` up to 50 seconds |
+| `thread_close` | `kanpan thread close` |
+
+`ask` and `card` answer with one JSON object, `{"card", "status",
+"choice", "note"}`; `status` is `decided`, `pending`, `open`, `dismissed`
+or `withdrawn`. Every tool takes `from`, your session id, where the
+command does. Add it
+to Claude Code with `claude mcp add --scope user kanpan -- kanpan mcp`; to
+Mistral Vibe with an `[[mcp_servers]]` entry of `transport = "stdio"`,
+`command = "kanpan"`, `args = ["mcp"]`.
+
 ## Other
 
     kanpan charter --session 57 "Keep the docs in step with the API"

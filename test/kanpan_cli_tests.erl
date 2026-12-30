@@ -44,6 +44,12 @@ parse_test_() ->
         ?_assertEqual(usage, kanpan_cli:parse([]))
     ].
 
+mcp_parse_test_() ->
+    [
+        ?_assertEqual({ok, mcp}, kanpan_cli:parse([~"mcp"])),
+        ?_assertEqual(usage, kanpan_cli:parse([~"mcp", ~"--from", ~"57"]))
+    ].
+
 thread_parse_test_() ->
     Id = ~"0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee",
     [

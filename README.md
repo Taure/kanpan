@@ -85,6 +85,12 @@ code, add the page to the home screen, open it from there and tap
     kanpan spawn --from 57 --purpose "Fix the flaky test" --dir ~/ai/repo "Find and fix it"
     kanpan done --session 57 --reason "PR #12 merged"
 
+An agent that speaks MCP can ask and talk without a shell: `kanpan mcp`
+is a stdio MCP server with the tools `ask`, `card`, `thread_open`,
+`thread_say`, `thread_read` and `thread_close`.
+
+    claude mcp add --scope user kanpan -- kanpan mcp
+
 See [docs/agents.md](docs/agents.md). The HTTP API is in
 [docs/protocol.md](docs/protocol.md).
 
