@@ -114,9 +114,16 @@ apply(#{~"type" := ~"thread.said", ~"thread" := Id, ~"from" := F, ~"text" := Tex
 ->
     talk(Id, S, fun
         (#{status := open, count := C} = T) ->
+            T1 =
+                case E of
+                    #{~"n" := N} when is_integer(N), N > C ->
+                        kanpan_thread:said(T, N, F, Text, at(E));
+                    _ ->
+                        kanpan_thread:said(T, F, Text, at(E))
+                end,
             case E of
-                #{~"n" := N} when is_integer(N), N > C -> kanpan_thread:said(T, N, F, Text, at(E));
-                _ -> kanpan_thread:said(T, F, Text, at(E))
+                #{~"wake" := true} -> kanpan_thread:woke(T1, at(E));
+                _ -> T1
             end;
         (T) ->
             T

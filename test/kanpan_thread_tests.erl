@@ -191,6 +191,49 @@ goal_test() ->
     ?assertMatch({error, _}, kanpan_thread:new(In#{~"goal" => 3}, operator, 1)),
     ?assertMatch(#{to := 57}, kanpan_thread:routed(T, 57)).
 
+%% A goal's conductor may be woken daily at a time the operator sets.
+wake_test() ->
+    In = #{~"title" => ~"Steward", ~"text" => ~"x", ~"goal" => ~"Paid pilot", ~"dir" => ~"/r/v"},
+    {ok, #{wake := ~"07:30", woke := undefined} = T} =
+        kanpan_thread:new(In#{~"wake" => ~"07:30"}, operator, 1),
+    ?assertMatch(#{wake := ~"07:30", woke := null}, kanpan_thread:summary(T)),
+    ?assertEqual({ok, T}, kanpan_thread:restore(kanpan_thread:fields(T))),
+    ?assertMatch(#{woke := 99}, kanpan_thread:summary(kanpan_thread:woke(T, 99))),
+    ?assertMatch({ok, #{wake := undefined}}, kanpan_thread:new(In, operator, 1)),
+    [
+        ?assertMatch({error, _}, kanpan_thread:new(In#{~"wake" => W}, operator, 1))
+     || W <- [~"24:00", ~"7:30", ~"07:60", ~"07:3a", ~"0730", 730, ~""]
+    ],
+    ?assertMatch(
+        {error, _},
+        kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"wake" => ~"07:30"}, operator, 1)
+    ),
+    ?assertMatch(
+        {error, _},
+        kanpan_thread:new(
+            #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57", ~"wake" => ~"07:30"}, agent, 1
+        )
+    ),
+    ?assertEqual({ok, {23, 59}}, kanpan_thread:wake(~"23:59")),
+    ?assertEqual({ok, {0, 0}}, kanpan_thread:wake(~"00:00")).
+
+%% A review is due once today's wake time has passed and nothing woke the
+%% conductor, or opened the goal, since.
+due_test() ->
+    At = fun(H, M) ->
+        {Today, _} = calendar:local_time(),
+        [Utc | _] = calendar:local_time_to_universal_time_dst({Today, {H, M, 0}}),
+        (calendar:datetime_to_gregorian_seconds(Utc) - 62167219200) * 1000
+    end,
+    Seven = At(7, 0),
+    Eight = At(8, 0),
+    ?assert(kanpan_goal:due(~"07:00", Seven - 86400000, Eight)),
+    ?assertNot(kanpan_goal:due(~"07:00", Seven + 60000, Eight)),
+    ?assertNot(kanpan_goal:due(~"07:00", Seven - 86400000, Seven - 60000)),
+    ?assert(kanpan_goal:due(~"07:00", Seven - 1, Seven)),
+    ?assertNot(kanpan_goal:due(~"nope", 0, Eight)),
+    ?assertNot(binary:match(kanpan_goal:review(), ~"steward") =:= nomatch).
+
 goal_text_test() ->
     ?assertEqual(~"Ship it\n\nDone when: green", kanpan_goal:text(~"Ship it", ~"green", null)),
     ?assertEqual(~"Why\n\nDone when: green", kanpan_goal:text(~"Ship it", ~"green", ~" Why ")),

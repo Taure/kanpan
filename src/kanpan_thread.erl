@@ -7,6 +7,7 @@ session with.
 """.
 
 -export([new/3, restore/1, fields/1, said/4, said/5, delivered/3, read/2, closed/1, routed/2]).
+-export([woke/2, wake/1]).
 -export([text/1, speaker/2, quiet/1, unread/1, json/1, summary/1, since/2, note/3]).
 -export_type([thread/0, message/0]).
 
@@ -26,6 +27,8 @@ session with.
     flow := pos_integer() | undefined,
     goal := binary() | undefined,
     dir := binary() | undefined,
+    wake := binary() | undefined,
+    woke := integer() | undefined,
     status := open | closed,
     opened := integer(),
     count := non_neg_integer(),
@@ -56,6 +59,7 @@ new(In, Who, Now) when is_map(In) ->
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
         {ok, Goal} ?= goal(Who, maps:get(~"goal", In, null)),
         {ok, Dir} ?= dir(Who, maps:get(~"dir", In, null)),
+        {ok, Wake} ?= wake(Who, Goal, maps:get(~"wake", In, null)),
         Thread = #{
             id => id(),
             title => Title,
@@ -64,6 +68,8 @@ new(In, Who, Now) when is_map(In) ->
             flow => Flow,
             goal => Goal,
             dir => Dir,
+            wake => Wake,
+            woke => undefined,
             status => open,
             opened => Now,
             count => 0,
@@ -87,6 +93,7 @@ fields(#{
     flow := Flow,
     goal := Goal,
     dir := Dir,
+    wake := Wake,
     opened := At,
     messages := [First | _]
 }) ->
@@ -98,6 +105,7 @@ fields(#{
         ~"flow" => null_if(Flow),
         ~"goal" => null_if(Goal),
         ~"dir" => null_if(Dir),
+        ~"wake" => null_if(Wake),
         ~"opened" => At,
         ~"text" => maps:get(text, First)
     }.
@@ -115,6 +123,7 @@ restore(#{~"id" := Id, ~"opened" := At, ~"from" := F} = In) when
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
         {ok, Goal} ?= goal(operator, maps:get(~"goal", In, null)),
         {ok, Dir} ?= dir(operator, maps:get(~"dir", In, null)),
+        {ok, Wake} ?= wake(operator, Goal, maps:get(~"wake", In, null)),
         Thread = #{
             id => Id,
             title => Title,
@@ -123,6 +132,8 @@ restore(#{~"id" := Id, ~"opened" := At, ~"from" := F} = In) when
             flow => Flow,
             goal => Goal,
             dir => Dir,
+            wake => Wake,
+            woke => undefined,
             status => open,
             opened => At,
             count => 0,
@@ -180,6 +191,11 @@ read(#{read := R} = Thread, N) when N > R ->
     Thread#{read := N};
 read(Thread, _) ->
     Thread.
+
+-doc "The goal's conductor was woken for its daily review at `At`.".
+-spec woke(thread(), integer()) -> thread().
+woke(Thread, At) ->
+    Thread#{woke := At}.
 
 -spec closed(thread()) -> thread().
 closed(Thread) ->
@@ -241,6 +257,8 @@ summary(
         flow := Flow,
         goal := Goal,
         dir := Dir,
+        wake := Wake,
+        woke := Woke,
         status := Status,
         opened := At,
         count := C,
@@ -261,6 +279,8 @@ summary(
         flow => null_if(Flow),
         goal => null_if(Goal),
         dir => null_if(Dir),
+        wake => null_if(Wake),
+        woke => null_if(Woke),
         status => Status,
         opened => At,
         count => C,
@@ -358,6 +378,32 @@ goal(operator, _) ->
     {error, ~"a goal says what done means"};
 goal(agent, _) ->
     {error, ~"only the operator sets a goal"}.
+
+%% The time of day, HH:MM on this machine's clock, a goal's conductor is
+%% woken for its review. Only the operator sets one, and only on a goal.
+wake(_, _, null) ->
+    {ok, undefined};
+wake(operator, Goal, W) when is_binary(Goal) ->
+    case wake(W) of
+        {ok, _} -> {ok, W};
+        error -> {error, ~"wake is a time of day, HH:MM"}
+    end;
+wake(operator, _, _) ->
+    {error, ~"only a goal wakes"};
+wake(agent, _, _) ->
+    {error, ~"only the operator sets a wake"}.
+
+-doc "The hour and minute of a wake, `HH:MM`.".
+-spec wake(dynamic()) -> {ok, {0..23, 0..59}} | error.
+wake(<<H1, H2, ":", M1, M2>>) when
+    H1 >= $0, H1 =< $2, H2 >= $0, H2 =< $9, M1 >= $0, M1 =< $5, M2 >= $0, M2 =< $9
+->
+    case (H1 - $0) * 10 + (H2 - $0) of
+        H when H =< 23 -> {ok, {H, (M1 - $0) * 10 + (M2 - $0)}};
+        _ -> error
+    end;
+wake(_) ->
+    error.
 
 %% The directory of a goal's conductor, as kanpan resolved it.
 dir(_, null) -> {ok, undefined};

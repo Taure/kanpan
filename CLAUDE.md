@@ -81,6 +81,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   only by the fleet, once, from the session `shikisha flows` names for a
   `conduct` flow with the goal's flow id and directory. Keep `goal`
   passing.
+- A goal's wake (ADR 0012) is set only by the operator, only on a goal,
+  and wakes its conductor with the fixed text of `kanpan_goal:review/0`,
+  as the operator's message to the goal's own `to`. Keep `wake_test` and
+  `goal` passing.
 - A tool of `kanpan mcp` is one request an agent's token may make, as a
   command makes it; an id goes into a path only through `kanpan_mcp:id/1`,
   and nothing but MCP reaches its stdout. Keep `tools_test` and `mcp`

@@ -838,7 +838,27 @@ goal(Config) ->
     {200, #{~"to" := 57}} = get(operator, Path),
     {200, _} = post(operator, Path ++ "/say", #{text => ~"Carry on"}),
     wait_until(fun log/0, fun(L) -> binary:match(L, ~"send 57 The operator") =/= nomatch end),
-    nomatch = binary:match(log(), ~"send 59").
+    nomatch = binary:match(log(), ~"send 59"),
+    {400, _} = post(operator, "/api/goals", Spec#{wake => ~"25:00"}),
+    {error, _} = kanpan_deck:review(Id, ~"no wake set"),
+    {201, #{~"id" := Waking, ~"wake" := ~"06:00", ~"woke" := null}} =
+        post(operator, "/api/goals", Spec#{wake => ~"06:00"}),
+    Woken = "/api/threads/" ++ binary_to_list(Waking),
+    wait_until(fun() -> get(operator, Woken) end, fun({200, #{~"to" := To}}) -> To =:= 59 end),
+    [{Waking, ~"06:00", _}] = [W || {Wid, _, _} = W <- kanpan_deck:wakes(), Wid =:= Waking],
+    ok = kanpan_deck:review(Waking, kanpan_goal:review()),
+    wait_until(
+        fun() -> get(operator, Woken) end,
+        fun({200, #{~"woke" := Woke, ~"messages" := Ms}}) ->
+            is_integer(Woke) andalso
+                [~"sent"] =:=
+                    [D || #{~"text" := <<"Your scheduled", _/binary>>, ~"delivery" := D} <- Ms]
+        end
+    ),
+    {_, _} = binary:match(
+        log(), <<"send 59 The operator writes in kanpan thread ", Waking/binary>>
+    ),
+    [] = [W || {W, _, _} <- kanpan_deck:wakes(), W =:= Id].
 
 %% An operator's message the deck stopped before it knew was delivered is
 %% sent again when it starts.

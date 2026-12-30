@@ -9,7 +9,9 @@ its proposals start name it as their parent.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start/1, text/3]).
+-define(EPOCH, 62167219200).
+
+-export([start/1, text/3, wake/0, due/3, review/0]).
 
 -doc """
 Opens a goal from `In`, the operator's JSON: `title`, `goal` (what done
@@ -50,6 +52,57 @@ start(#{} = In) ->
     end;
 start(_) ->
     {error, ~"a goal is a JSON object"}.
+
+-doc """
+Wakes the conductors whose review is due (ADR 0012). Run on the fleet's
+poll; a wake missed while this machine slept is made once when it is back.
+""".
+-spec wake() -> ok.
+wake() ->
+    Now = erlang:system_time(millisecond),
+    _ = [
+        kanpan_deck:review(Id, review())
+     || {Id, W, Since} <- kanpan_deck:wakes(), due(W, Since, Now)
+    ],
+    ok.
+
+-doc """
+Whether a goal with wake `W` (`HH:MM`, local time), last woken or opened at
+`Since`, is due at `Now`: today's wake time has passed, and nothing has
+happened since it.
+""".
+-spec due(binary(), integer(), integer()) -> boolean().
+due(W, Since, Now) ->
+    case kanpan_thread:wake(W) of
+        {ok, {H, M}} ->
+            {Today, _} = calendar:system_time_to_local_time(Now, millisecond),
+            case calendar:local_time_to_universal_time_dst({Today, {H, M, 0}}) of
+                [Utc | _] ->
+                    At = (calendar:datetime_to_gregorian_seconds(Utc) - ?EPOCH) * 1000,
+                    Now >= At andalso Since < At;
+                [] ->
+                    false
+            end;
+        error ->
+            false
+    end.
+
+-doc "What a conductor is woken with: fixed by kanpan, no agent's words in it.".
+-spec review() -> binary().
+review() ->
+    ~"""
+    Your scheduled review, at the time the operator set for this goal.
+
+    As this goal's steward: read the charter (docs/steward.md, if the
+    repository has one), the atlas page for the repository, the open issues
+    and pull requests, CI, and how the flows you started have gone since your
+    last review. Then either propose the next piece of work, or say in this
+    thread that nothing is needed now, and why.
+
+    On Mondays, also write the weekly review in this thread: what shipped,
+    what you learned, what you propose next, and what you need from the
+    operator. Keep it short; it is read on a phone.
+    """.
 
 -doc "The first message of a goal: the operator's text, or the title, then what done means.".
 -spec text(dynamic(), dynamic(), dynamic()) -> dynamic().
