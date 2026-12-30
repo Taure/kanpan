@@ -409,7 +409,9 @@ sync(Sessions, Flows, Before, #{asked := Asked} = D) ->
     Now = ms(),
     Seen = seen(Sessions, maps:get(seen, D), Now),
     Charters = kanpan_deck:charters(),
-    Wanted = permissions(Sessions) ++ gates(Flows) ++ reap(Sessions, Seen, Charters, Now),
+    Wanted =
+        permissions(Sessions) ++ gates(Flows, kanpan_deck:aims()) ++
+            reap(Sessions, Seen, Charters, Now),
     Keys = #{K => true || {K, _} <- Wanted},
     [kanpan_deck:withdraw(K, ~"it no longer waits") || K := _ <- Asked, not is_map_key(K, Keys)],
     New = [{K, Open} || {K, Open} <- Wanted, not is_map_key(K, Asked)],
@@ -478,7 +480,7 @@ permission_card(#{id := N, request := R, asks := Asks, title := Title}) ->
 %% and its turns hold still while it waits at the gate. A merge a standing
 %% order has timed is a card of its own, so that a hold brings the gate's
 %% card back.
-gates(Flows) ->
+gates(Flows, Goals) ->
     [
         {
             iolist_to_binary([
@@ -493,7 +495,7 @@ gates(Flows) ->
                     none -> <<>>
                 end
             ]),
-            gate_card(Flow)
+            gate_card(Flow, goal(Flow, Goals))
         }
      || #{id := F, round := R, turns := T, state := ~"at_gate"} = Flow <- Flows
     ].
@@ -512,11 +514,13 @@ timed(#{order := <<"merge:", Timed/binary>>}) ->
 timed(_) ->
     none.
 
-%% A landing gate is passed with a merge, not an approve.
-landed(~"green") -> true;
-landed(~"no_checks") -> true;
-landed(~"merge_failed") -> true;
-landed(_) -> false.
+%% The thread of the goal a flow works for: the goal's own conductor, or a
+%% flow its proposal started.
+goal(#{id := F} = Flow, Goals) ->
+    case Goals of
+        #{F := Thread} -> Thread;
+        #{} -> maps:get(maps:get(parent, Flow, undefined), Goals, undefined)
+    end.
 
 gate_card(
     #{
@@ -529,7 +533,8 @@ gate_card(
         branch := Branch,
         pr := Pr,
         cost := Cost
-    } = Flow
+    } = Flow,
+    Thread
 ) ->
     Order = maps:get(order, Flow, <<>>),
     {Title, Options, Risk, Says} =
@@ -550,7 +555,7 @@ gate_card(
                 };
             none ->
                 Option =
-                    case landed(Reason) of
+                    case kanpan_gate:landed(Reason) of
                         true -> landing;
                         false -> gate
                     end,
@@ -562,6 +567,11 @@ gate_card(
                 }
         end,
     fun() ->
+        Read = [
+            {Label, File, Max, Text}
+         || {Label, File, Max} <- kanpan_gate:files(Flow),
+            {ok, Text} <- [kanpan_shikisha:file(F, File)]
+        ],
         Body = iolist_to_binary([
             ~"Kind: ",
             Kind,
@@ -576,19 +586,34 @@ gate_card(
             ~"\nCost so far: ",
             float_to_binary(Cost, [{decimals, 2}]),
             ordered(Order),
+            kanpan_gate:text(Read),
             ~"\n\n",
             Says
         ]),
+        Fields = #{
+            ~"title" => iolist_to_binary(Title),
+            ~"body" => Body,
+            ~"options" => kanpan_act:options(Options),
+            ~"kind" => ~"gate",
+            ~"risk" => Risk,
+            ~"files" => [kanpan_gate:name(File) || {_, File, _, _} <- Read]
+        },
         {
-            #{
-                ~"title" => iolist_to_binary(Title),
-                ~"body" => Body,
-                ~"options" => kanpan_act:options(Options),
-                ~"kind" => ~"gate",
-                ~"risk" => Risk
-            },
+            maps:merge(Fields, context(Pr, Thread)),
             #{do => gate, flow => F, round => Round, turns => Turns}
         }
+    end.
+
+%% The pull request to read and the goal's thread, when there are.
+context(Pr, Thread) ->
+    Link =
+        case kanpan_gate:pull(Pr) of
+            {ok, Url} -> #{~"link" => Url};
+            error -> #{}
+        end,
+    case Thread of
+        undefined -> Link;
+        _ -> Link#{~"thread" => Thread}
     end.
 
 %% What a standing order did with the flow, as shikisha says it.
@@ -609,7 +634,7 @@ approves(gate, Kind) ->
     approves(Kind).
 
 approves(~"conduct") ->
-    ~"The conductor proposes a flow; read it in the console. Approve starts it, Send back answers the conductor with your note, Reject drops it.";
+    ~"The conductor proposes the flow above. Approve starts it, Send back answers the conductor with your note, Reject drops it.";
 approves(~"plan") ->
     ~"Approve accepts the plan. Send back gives the author another round with your note.";
 approves(_) ->

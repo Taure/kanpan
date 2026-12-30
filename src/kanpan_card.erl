@@ -56,6 +56,9 @@ opened from `spec`. `retire`: a session is closed or kept.
     deliver_at := integer() | undefined,
     delivery := binary() | undefined,
     key := binary() | undefined,
+    link := binary() | undefined,
+    thread := binary() | undefined,
+    files := [binary()],
     act := act()
 }.
 
@@ -103,6 +106,9 @@ build(In, Id, Created) ->
         {ok, From} ?= from(maps:get(~"from", In, null)),
         {ok, Kind} ?= kind(maps:get(~"kind", In, ~"")),
         {ok, Key} ?= key(maps:get(~"key", In, null)),
+        {ok, Link} ?= pull(maps:get(~"link", In, null)),
+        {ok, Thread} ?= thread(maps:get(~"thread", In, null)),
+        {ok, Files} ?= files(maps:get(~"files", In, [])),
         {ok, Act} ?= act(maps:get(~"act", In, null)),
         {ok, #{
             id => Id,
@@ -121,6 +127,9 @@ build(In, Id, Created) ->
             deliver_at => undefined,
             delivery => undefined,
             key => Key,
+            link => Link,
+            thread => Thread,
+            files => Files,
             act => Act
         }}
     end.
@@ -130,7 +139,23 @@ build(In, Id, Created) ->
 fields(#{act := Act} = Card) ->
     Kept = nulls(
         maps:with(
-            [id, title, body, options, recommend, dissent, from, risk, kind, created, key], Card
+            [
+                id,
+                title,
+                body,
+                options,
+                recommend,
+                dissent,
+                from,
+                risk,
+                kind,
+                created,
+                key,
+                link,
+                thread,
+                files
+            ],
+            Card
         )
     ),
     Kept#{act => act_json(Act)}.
@@ -272,6 +297,36 @@ from(_) ->
 
 -doc "A card's key: who opened it for what, so that the same thing is not asked twice.".
 -spec key(dynamic()) -> {ok, binary() | undefined} | {error, binary()}.
+%% The pull request a gate card is about: GitHub only.
+pull(null) ->
+    {ok, undefined};
+pull(L) ->
+    case kanpan_gate:pull(L) of
+        {ok, Url} -> {ok, Url};
+        error -> {error, ~"link must be a pull request on GitHub"}
+    end.
+
+%% The goal's thread a gate card's flow works for.
+thread(null) ->
+    {ok, undefined};
+thread(T) when is_binary(T), byte_size(T) > 0, byte_size(T) =< ?MAX_ID ->
+    case re:run(T, ~"^[0-9a-f-]+$", [dollar_endonly, {capture, none}]) of
+        match -> {ok, T};
+        nomatch -> {error, ~"thread must be a thread id"}
+    end;
+thread(_) ->
+    {error, ~"thread must be a thread id"}.
+
+%% The flow files a gate card's operator may read in full.
+files(L) when is_list(L), length(L) =< 4 ->
+    Names = [N || N <- L, kanpan_gate:named(N) =/= error],
+    case length(Names) =:= length(L) of
+        true -> {ok, [N || N <- Names, is_binary(N)]};
+        false -> {error, ~"files must be names of flow files"}
+    end;
+files(_) ->
+    {error, ~"files must be names of flow files"}.
+
 key(null) ->
     {ok, undefined};
 key(K) when is_binary(K), byte_size(K) > 0, byte_size(K) =< 128 ->

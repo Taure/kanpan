@@ -16,7 +16,7 @@ never reported are run again: delivery is at least once.
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
 -export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
 -export([thread_open/2, thread_say/3, thread_read/2, thread_close/3, thread/2, thread_await/3]).
--export([goals/0, thread_route/2, wakes/0, review/2]).
+-export([goals/0, aims/0, thread_route/2, wakes/0, review/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -51,13 +51,18 @@ start_link(Path) ->
 A card from an agent. It does nothing but wait for an answer, and sends that
 answer to the session named in `reply_to`, which must be the asker's own
 `from`: an agent cannot have the operator's answer delivered to another. An
-agent gives no key: keys are kanpan's, for the cards it opens itself.
+agent gives no key, link, thread or files: those are kanpan's, for the cards
+it opens itself.
 """.
 -spec ask(dynamic()) -> {ok, kanpan_card:card()} | {error, binary()}.
 ask(In) when is_map(In) ->
     case reply_to(maps:get(~"reply_to", In, null), maps:get(~"from", In, null)) of
-        {ok, Act} -> open(maps:without([~"reply_to", ~"act", ~"key"], In), Act);
-        {error, _} = E -> E
+        {ok, Act} ->
+            open(
+                maps:without([~"reply_to", ~"act", ~"key", ~"link", ~"thread", ~"files"], In), Act
+            );
+        {error, _} = E ->
+            E
     end;
 ask(_) ->
     {error, ~"a card is a JSON object"}.
@@ -175,6 +180,11 @@ something past it or closed it, or as it stands after `Ms` (at most 55 s).
 thread_await(Id, After, Ms) ->
     Limit = min(Ms, ?MAX_AWAIT),
     told(gen_server:call(?MODULE, {thread_await, Id, After, Limit}, Limit + 5000)).
+
+-doc "Every open goal's thread, by the flow of its conductor.".
+-spec aims() -> #{pos_integer() => binary()}.
+aims() ->
+    call(aims).
 
 -doc "The open goals (ADR 0008) that go to no session yet: each thread's id, its conductor's flow and directory.".
 -spec goals() -> [{binary(), pos_integer(), binary()}].
@@ -492,6 +502,15 @@ handle_call({thread_read, Id, N}, _From, #{state := S} = D) when is_binary(Id), 
         {error, not_found} ->
             {reply, {error, ~"no such thread"}, D}
     end;
+handle_call(aims, _From, #{state := S} = D) ->
+    {reply,
+        #{
+            Flow => Id
+         || #{id := Id, status := open, goal := G, flow := Flow} <- kanpan_state:threads(S),
+            is_binary(G),
+            is_integer(Flow)
+        },
+        D};
 handle_call(goals, _From, #{state := S} = D) ->
     {reply,
         [

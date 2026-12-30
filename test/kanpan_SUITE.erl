@@ -89,6 +89,8 @@ init_per_testcase(_Case, Config) ->
         "  show) printf 'r7 Bash\\n  command: rm -rf x\\n' ;;\n",
         "  new) [ -f $D/slow ] && sleep 5; echo 99 ;;\n",
         "  conduct) echo 30 ;;\n",
+        "  flow) F=$D/files/$3-$4; if [ \"$2\" = show ]; then [ -f $F ] && cat $F ||",
+        " { echo 'shikisha: that file is not one the flow has read'; exit 1; }; fi ;;\n",
         "  send) [ -f $D/slowsend ] && sleep 3; true ;;\n",
         "esac\n"
     ]),
@@ -590,6 +592,12 @@ agent_cannot_pick(_Config) ->
     {403, _} = post(agent, "/api/fleet/57/send", #{text => ~"hi"}),
     {201, #{~"act" := ~"none"}} = post(agent, "/api/cards", #{
         title => ~"Sneaky", act => #{do => ~"retire", session => 1}
+    }),
+    {201, #{~"link" := null, ~"thread" := null, ~"files" := []}} = post(agent, "/api/cards", #{
+        title => ~"Linked",
+        link => ~"https://github.com/o/r/pull/1",
+        thread => ~"0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee",
+        files => [~"plan-1.md"]
     }).
 
 permission(_Config) ->
@@ -614,15 +622,45 @@ permission(_Config) ->
         fun(#{~"status" := S}) -> S =:= ~"withdrawn" end
     ).
 
+%% A gate card shows what the operator decides on: the reviewer's verdict and
+%% the author's report, or the conductor's proposal, each read with
+%% `shikisha flow show`; the operator, and only the operator, reads a file
+%% in full.
 gate(Config) ->
     Fake = ?config(fake, Config),
+    Files = filename:join(Fake, "files"),
+    ok = filelib:ensure_path(Files),
+    Report = ~"PR: feat: add a thing\n\nWhat changed: the thing.",
+    ok = file:write_file(filename:join(Files, "20-report-1.md"), Report),
+    ok = file:write_file(
+        filename:join(Files, "20-review-1.md"), ~"[LOW] a nit\n\nVERDICT: ACCEPT\n"
+    ),
+    ok = file:write_file(
+        filename:join(Files, "21-proposal.md"), ~"KIND: build\nTITLE: Add the thing\n"
+    ),
     ok = file:write_file(
         filename:join(Fake, "flows"),
         ~"20\tat_gate\t1\tready\t/d\topencode\tvibe\t/d/f\tbuild\tflow/20\t-\t3\t0.50\t60\tsmall\tm\tm\t10\n"
     ),
-    #{~"id" := Id, ~"risk" := ~"high", ~"body" := Body} =
+    #{
+        ~"id" := Id,
+        ~"risk" := ~"high",
+        ~"body" := Body,
+        ~"files" := [~"review-1.md", ~"report-1.md"],
+        ~"link" := null,
+        ~"thread" := null
+    } =
         wait_card(fun(#{~"kind" := K}) -> K =:= ~"gate" end),
     {_, _} = binary:match(Body, ~"Approve pushes the branch"),
+    {_, _} = binary:match(Body, ~"Review (review-1.md):\nVerdict: ACCEPT"),
+    {_, _} = binary:match(Body, ~"What changed: the thing."),
+    {200, #{~"name" := ~"report-1.md", ~"text" := Report}} =
+        get(operator, "/api/flows/20/files/report-1.md"),
+    {403, _} = get(agent, "/api/flows/20/files/report-1.md"),
+    {404, _} = get(operator, "/api/flows/20/files/plan-1.md"),
+    {404, _} = get(operator, "/api/flows/20/files/events.jsonl"),
+    {404, _} = get(operator, "/api/flows/0/files/report-1.md"),
+    nomatch = binary:match(log(), ~"events.jsonl"),
     {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Approve"}),
     wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow approve 20") =/= nomatch end),
     ok = file:write_file(
@@ -633,6 +671,7 @@ gate(Config) ->
         K =:= ~"gate" andalso binary:match(T, ~"Flow 21") =/= nomatch
     end),
     {_, _} = binary:match(Proposed, ~"Approve starts it"),
+    {_, _} = binary:match(Proposed, ~"Proposal (proposal.md):\nKIND: build\nTITLE: Add the thing"),
     {ok, Stale} = kanpan_card:act(#{~"do" => ~"gate", ~"flow" => 20, ~"round" => 2}),
     {ok, #{id := StaleId} = Card} = kanpan_card:new(#{~"title" => ~"Old gate"}, Stale, 0),
     ok = kanpan_act:run(self(), Card#{choice := ~"Approve"}),
@@ -839,6 +878,13 @@ goal(Config) ->
     {200, _} = post(operator, Path ++ "/say", #{text => ~"Carry on"}),
     wait_until(fun log/0, fun(L) -> binary:match(L, ~"send 57 The operator") =/= nomatch end),
     nomatch = binary:match(log(), ~"send 59"),
+    %% A flow the goal's conductor started names the goal on its gate card.
+    Gated =
+        ~"31\tat_gate\t1\tready\t/d\topencode:58\tvibe\t/d/b\tbuild\tflow/31\thttps://github.com/o/r/pull/31\t1\t0.02\t5\tsmall\tm\tm\t1\t-\t30\n",
+    ok = file:write_file(Flows, [Line(~"conduct", Repo, ~"vibe:59"), Gated]),
+    #{~"thread" := Id, ~"link" := ~"https://github.com/o/r/pull/31"} =
+        wait_card(fun(#{~"key" := K}) -> K =:= ~"gate:31:1:1" end),
+    ok = file:write_file(Flows, Line(~"conduct", Repo, ~"vibe:59")),
     {400, _} = post(operator, "/api/goals", Spec#{wake => ~"25:00"}),
     {error, _} = kanpan_deck:review(Id, ~"no wake set"),
     {201, #{~"id" := Waking, ~"wake" := ~"06:00", ~"woke" := null}} =

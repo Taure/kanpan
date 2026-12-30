@@ -47,7 +47,8 @@ routes(_Environment) ->
                 {"/fleet/spawn", fun kanpan_api:new/1, #{methods => [post]}},
                 {"/fleet/:id/retire", fun kanpan_api:retire/1, #{methods => [post]}},
                 {"/fleet/:id/send", fun kanpan_api:send/1, #{methods => [post]}},
-                {"/fleet/:id/charter", fun kanpan_api:charter/1, #{methods => [post]}}
+                {"/fleet/:id/charter", fun kanpan_api:charter/1, #{methods => [post]}},
+                {"/flows/:id/files/:name", fun kanpan_api:flow_file/1, #{methods => [get]}}
             ]
         },
         #{

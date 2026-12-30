@@ -19,7 +19,10 @@ Status: phase 1, local only. Works and is dogfooded; not released.
   waits for permission, or a flow at its gate, shows up as a card. Allow,
   Deny, Approve, Reject, Send back, and Merge once a pull request's checks
   pass. A merge a shikisha standing order has timed shows up too, with
-  Hold to stop it.
+  Hold to stop it. A gate card shows what it decides on: the proposal, the
+  plan or the report, the reviewer's verdict, the checks, and a link to the
+  pull request; any of those files reads in full from the card. A card
+  from a goal's flows links to the goal, whose thread lists what waits.
 - **Spawn and retire.** The operator opens a session with a purpose. An agent
   can propose one; the operator decides. Each session has a charter: what it
   is for and who opened it.
