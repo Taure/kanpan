@@ -10,7 +10,7 @@ the journal still has them.
 """.
 
 -export([new/0, apply/2, card/2, open/1, recent/1, pending/1, undelivered/1, interrupted/1]).
--export([keyed/2, charter/2, charters/1, essential/2]).
+-export([keyed/2, charter/2, charters/1, essential/2, thread/2, threads/1, unread/1]).
 
 -export_type([state/0, event/0, charter/0]).
 
@@ -20,7 +20,9 @@ the journal still has them.
     cards := #{binary() => kanpan_card:card()},
     queue := [binary()],
     closed := [binary()],
-    charters := #{pos_integer() => charter()}
+    charters := #{pos_integer() => charter()},
+    threads := #{binary() => kanpan_thread:thread()},
+    shut := [binary()]
 }.
 
 -doc """
@@ -38,6 +40,8 @@ when the operator said to keep it.
 -define(IDLE_MAX, 2592000).
 
 -define(KEEP, 200).
+-define(KEEP_THREADS, 50).
+-define(KEEP_MESSAGES, 200).
 %% Two weeks of what flows did, kept through compaction for the brief.
 -define(BRIEF_MS, 1209600000).
 
@@ -45,7 +49,7 @@ when the operator said to keep it.
 
 -spec new() -> state().
 new() ->
-    #{cards => #{}, queue => [], closed => [], charters => #{}}.
+    #{cards => #{}, queue => [], closed => [], charters => #{}, threads => #{}, shut => []}.
 
 -spec apply(event(), state()) -> state().
 apply(#{~"type" := ~"card.opened", ~"card" := Fields}, #{cards := Cards, queue := Queue} = S) ->
@@ -100,6 +104,36 @@ apply(#{~"type" := ~"agent.kept", ~"session" := N, ~"until" := U}, #{charters :=
     S#{charters := Cs#{N => Charter#{until := U}}};
 apply(#{~"type" := ~"agent.retired", ~"session" := N}, #{charters := Cs} = S) when is_integer(N) ->
     S#{charters := maps:remove(N, Cs)};
+apply(#{~"type" := ~"thread.opened", ~"thread" := Fields}, #{threads := Ts} = S) ->
+    case kanpan_thread:restore(Fields) of
+        {ok, #{id := Id} = T} when not is_map_key(Id, Ts) -> S#{threads := Ts#{Id => T}};
+        _ -> S
+    end;
+apply(#{~"type" := ~"thread.said", ~"thread" := Id, ~"from" := F, ~"text" := Text} = E, S) when
+    is_binary(F), is_binary(Text)
+->
+    talk(Id, S, fun
+        (#{status := open, count := C} = T) ->
+            case E of
+                #{~"n" := N} when is_integer(N), N > C -> kanpan_thread:said(T, N, F, Text, at(E));
+                _ -> kanpan_thread:said(T, F, Text, at(E))
+            end;
+        (T) ->
+            T
+    end);
+apply(#{~"type" := ~"thread.delivered", ~"thread" := Id, ~"n" := N, ~"delivery" := D}, S) when
+    is_integer(N), is_binary(D)
+->
+    talk(Id, S, fun(T) -> kanpan_thread:delivered(T, N, D) end);
+apply(#{~"type" := ~"thread.read", ~"thread" := Id, ~"n" := N}, S) when is_integer(N) ->
+    talk(Id, S, fun(T) -> kanpan_thread:read(T, N) end);
+apply(#{~"type" := ~"thread.closed", ~"thread" := Id}, #{threads := Ts, shut := Shut} = S) ->
+    case Ts of
+        #{Id := #{status := open} = T} ->
+            shut(S#{threads := Ts#{Id := kanpan_thread:closed(T)}, shut := [Id | Shut]});
+        _ ->
+            S
+    end;
 apply(#{~"type" := <<"flow.", _/binary>>}, S) ->
     S;
 apply(_, S) ->
@@ -111,10 +145,51 @@ those of the cards it holds, and those of its charters since each session
 was last retired. Replaying them gives `State` again.
 """.
 -spec essential([event()], state()) -> [event()].
-essential(Events, #{cards := Cards, charters := Charters}) ->
+essential(Events, #{cards := Cards, charters := Charters, threads := Threads}) ->
     Since = #{N => Seq || #{~"type" := ~"agent.retired", ~"session" := N, ~"seq" := Seq} <- Events},
     Last = lists:max([0 | [At || #{~"at" := At} <- Events, is_integer(At)]]),
-    [E || E <- Events, shapes(E, Cards, Charters, Since) orelse recent(E, Last)].
+    Marks =
+        #{
+            {Id, mark(E)} => Seq
+         || #{~"thread" := Id, ~"seq" := Seq} = E <- Events, is_binary(Id), mark(E) =/= none
+        },
+    [
+        E
+     || E <- Events,
+        shapes(E, Cards, Charters, Since) orelse talks(E, Threads, Marks) orelse recent(E, Last)
+    ].
+
+%% A kept thread keeps its opening, its closing, what was said and delivered
+%% of the messages the state still holds, and the last read and the
+%% operator's last message, which say how far the operator has read.
+talks(#{~"type" := ~"thread.opened", ~"thread" := #{~"id" := Id}}, Threads, _) ->
+    is_map_key(Id, Threads);
+talks(#{~"type" := Type, ~"thread" := Id, ~"n" := N} = E, Threads, Marks) when
+    (Type =:= ~"thread.said" orelse Type =:= ~"thread.delivered" orelse Type =:= ~"thread.read"),
+    is_integer(N)
+->
+    case Threads of
+        #{Id := #{count := C}} ->
+            (Type =/= ~"thread.read" andalso N > C - ?KEEP_MESSAGES) orelse marked(E, Id, Marks);
+        _ ->
+            false
+    end;
+talks(#{~"type" := <<"thread.", _/binary>>, ~"thread" := Id}, Threads, _) ->
+    is_map_key(Id, Threads);
+talks(_, _, _) ->
+    false.
+
+marked(#{~"seq" := Seq} = E, Id, Marks) ->
+    case mark(E) of
+        none -> false;
+        Mark -> maps:get({Id, Mark}, Marks, none) =:= Seq
+    end;
+marked(_, _, _) ->
+    false.
+
+mark(#{~"type" := ~"thread.read"}) -> read;
+mark(#{~"type" := ~"thread.said", ~"from" := ~"operator"}) -> said;
+mark(_) -> none.
 
 %% What flows did in the two weeks before the journal's last event stays
 %% for the brief, though it shapes nothing.
@@ -188,6 +263,38 @@ trim(#{closed := Closed, cards := Cards} = S) when length(Closed) > ?KEEP ->
     S#{closed := Kept, cards := maps:without(Dropped, Cards)};
 trim(S) ->
     S.
+
+talk(Id, #{threads := Ts} = S, Change) ->
+    case Ts of
+        #{Id := T} -> S#{threads := Ts#{Id := Change(T)}};
+        _ -> S
+    end.
+
+shut(#{shut := Shut, threads := Ts} = S) when length(Shut) > ?KEEP_THREADS ->
+    {Kept, Dropped} = lists:split(?KEEP_THREADS, Shut),
+    S#{shut := Kept, threads := maps:without(Dropped, Ts)};
+shut(S) ->
+    S.
+
+at(#{~"at" := At}) when is_integer(At) -> At;
+at(_) -> 0.
+
+-spec thread(binary(), state()) -> {ok, kanpan_thread:thread()} | {error, not_found}.
+thread(Id, #{threads := Ts}) ->
+    case Ts of
+        #{Id := T} -> {ok, T};
+        _ -> {error, not_found}
+    end.
+
+-doc "Every thread kept: the open ones and the last closed.".
+-spec threads(state()) -> [kanpan_thread:thread()].
+threads(#{threads := Ts}) ->
+    maps:values(Ts).
+
+-doc "How many messages from agents in open threads the operator has not read.".
+-spec unread(state()) -> non_neg_integer().
+unread(#{threads := Ts}) ->
+    lists:sum([kanpan_thread:unread(T) || _ := #{status := open} = T <- Ts]).
 
 -spec card(binary(), state()) -> {ok, kanpan_card:card()} | {error, not_found}.
 card(Id, #{cards := Cards}) ->

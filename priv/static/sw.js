@@ -4,8 +4,16 @@
 
 self.addEventListener("push", (e) => {
   let open = 0;
-  try { open = Number(e.data.json().open) || 0; } catch (_) { open = 0; }
-  const body = open === 1 ? "1 card waits" : open > 1 ? open + " cards wait" : "A card waits";
+  let unread = 0;
+  try {
+    const d = e.data.json();
+    open = Number(d.open) || 0;
+    unread = Number(d.unread) || 0;
+  } catch (_) { open = 0; unread = 0; }
+  const parts = [];
+  if (open) parts.push(open === 1 ? "1 card waits" : open + " cards wait");
+  if (unread) parts.push(unread === 1 ? "1 message" : unread + " messages");
+  const body = parts.length ? parts.join(", ") : "Something waits";
   e.waitUntil(self.registration.showNotification("kanpan", {
     body, tag: "kanpan", renotify: true, icon: "/assets/icon-192.png"
   }));

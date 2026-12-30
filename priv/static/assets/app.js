@@ -62,6 +62,7 @@
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
     if (name === "log") { loadStats(); loadDevices(); }
     if (name === "done") loadBrief();
+    if (name === "talk" && talk.id) loadThread();
   }
 
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -197,6 +198,7 @@
     document.title = cards.length ? "(" + cards.length + ") kanpan" : "kanpan";
     renderDeck(cards);
     renderFleet(fleet, deck.charters);
+    renderTalk(deck.threads || [], fleet.sessions);
     renderLog(deck.recent);
   }
 
@@ -404,6 +406,7 @@
     hold(retire, () => retireNow(s));
     box.append(el("div", { class: "acts" },
       el("button", { onclick: () => { state.sayOpen[s.id] = !state.sayOpen[s.id]; sayRow.classList.toggle("hidden"); if (state.sayOpen[s.id]) say.focus(); } }, "Message"),
+      el("button", { onclick: () => startTalk(s.id) }, "Talk"),
       el("button", { onclick: () => charter(s) }, c ? "Change purpose" : "Set purpose"),
       retire), sayRow);
     return box;
@@ -446,6 +449,135 @@
       e.target.reset();
       setTimeout(() => ($("spawn-msg").textContent = ""), 4000);
     } catch (err) { $("spawn-msg").textContent = err.message; }
+  });
+
+  // Talk: threads between the operator and agents (ADR 0007).
+
+  const talk = { id: null, count: -1 };
+
+  // An agent names itself; only the operator's own messages read as "you".
+  function who(from) {
+    if (from === "operator") return "you";
+    return /^[0-9]+$/.test(from) ? "session " + from : "agent " + from;
+  }
+
+  function lastAt(t) { return t.last ? t.last.at : t.opened; }
+
+  function renderTalk(threads, sessions) {
+    const unread = threads.filter((t) => t.status === "open").reduce((n, t) => n + t.unread, 0);
+    $("n-talk").textContent = unread ? String(unread) : "";
+    const open = threads.filter((t) => t.status === "open").sort((a, b) => lastAt(b) - lastAt(a));
+    const shut = threads.filter((t) => t.status !== "open").sort((a, b) => lastAt(b) - lastAt(a)).slice(0, 10);
+    const list = $("threads");
+    list.replaceChildren();
+    if (!open.length) list.append(el("p", { class: "hint" }, "No open threads. Agents start one with kanpan thread open."));
+    open.forEach((t) => list.append(threadRow(t)));
+    if (shut.length) {
+      list.append(el("h2", {}, "Closed"));
+      shut.forEach((t) => list.append(threadRow(t)));
+    }
+    const select = $("thread-form").elements.to;
+    const chosen = select.value;
+    select.replaceChildren(el("option", { value: "" }, "nobody yet"),
+      ...sessions.map((s) => el("option", { value: String(s.id) }, "#" + s.id + " " + (s.title || s.agent))));
+    select.value = chosen;
+    if (talk.id) {
+      const t = threads.find((x) => x.id === talk.id);
+      if (t && t.count !== talk.count && state.tab === "talk") loadThread();
+    }
+  }
+
+  function threadRow(t) {
+    return el("div", { class: "session thread" + (t.unread ? " unread" : ""), onclick: () => showThread(t.id) },
+      el("div", { class: "head" },
+        el("span", { class: "title" }, t.title),
+        t.unread ? el("span", { class: "count" }, String(t.unread)) : null,
+        el("span", { class: "state " + t.status }, t.status)),
+      el("div", { class: "sub" },
+        "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
+        " · " + t.count + (t.count === 1 ? " message" : " messages") + " · " + ago(lastAt(t))));
+  }
+
+  function showThread(id) {
+    talk.id = id;
+    talk.count = -1;
+    $("talk-list").classList.add("hidden");
+    $("talk-view").classList.remove("hidden");
+    $("talk-messages").replaceChildren();
+    loadThread();
+  }
+
+  $("talk-back").addEventListener("click", () => {
+    talk.id = null;
+    $("talk-view").classList.add("hidden");
+    $("talk-list").classList.remove("hidden");
+  });
+
+  async function loadThread() {
+    const id = talk.id;
+    try {
+      const t = await api("GET", "/api/threads/" + encodeURIComponent(id));
+      if (talk.id !== id) return;
+      talk.count = t.count;
+      $("talk-title").textContent = t.title;
+      $("talk-meta").replaceChildren(
+        el("span", { class: "chip" }, "from " + who(t.from)),
+        t.to ? el("span", { class: "chip" }, "to session " + t.to) : null,
+        t.flow ? el("span", { class: "chip" }, "flow #" + t.flow) : null,
+        el("span", { class: "chip" }, t.status));
+      const box = $("talk-messages");
+      box.replaceChildren(...t.messages.map((m) =>
+        el("div", { class: "msg " + (m.from === "operator" ? "mine" : "theirs") },
+          el("div", { class: "by" }, who(m.from) + " · " + ago(m.at) +
+            (m.from === "operator" && t.to ? " · " + (m.delivery || "sending") : "")),
+          el("div", { class: "text" }, m.text))));
+      box.scrollTop = box.scrollHeight;
+      const open = t.status === "open";
+      $("talk-form").classList.toggle("hidden", !open);
+      if (t.read < t.count) await api("POST", "/api/threads/" + encodeURIComponent(id) + "/read", { n: t.count });
+    } catch (err) { toast(err.message); }
+  }
+
+  $("talk-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = e.target.elements.text;
+    const text = input.value.trim();
+    if (!text || !talk.id) return;
+    try {
+      await api("POST", "/api/threads/" + encodeURIComponent(talk.id) + "/say", { text });
+      input.value = "";
+      await loadThread();
+    } catch (err) { toast(err.message); }
+  });
+
+  $("talk-close").addEventListener("click", async () => {
+    if (!talk.id || !confirm("Close this thread?")) return;
+    try {
+      await api("POST", "/api/threads/" + encodeURIComponent(talk.id) + "/close", {});
+      await loadThread();
+    } catch (err) { toast(err.message); }
+  });
+
+  function startTalk(session) {
+    showTab("talk");
+    $("talk-back").click();
+    const form = $("thread-form");
+    $("new-thread").open = true;
+    form.elements.to.value = String(session);
+    form.elements.title.focus();
+  }
+
+  $("thread-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const body = { title: f.title.value.trim(), text: f.text.value.trim() };
+    if (f.to.value) body.to = Number(f.to.value);
+    try {
+      const t = await api("POST", "/api/threads", body);
+      e.target.reset();
+      $("new-thread").open = false;
+      showThread(t.id);
+    } catch (err) { $("thread-msg").textContent = err.message; }
   });
 
   // Log

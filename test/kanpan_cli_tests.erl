@@ -43,3 +43,62 @@ parse_test_() ->
         ?_assertEqual({ok, fleet}, kanpan_cli:parse([~"fleet"])),
         ?_assertEqual(usage, kanpan_cli:parse([]))
     ].
+
+thread_parse_test_() ->
+    Id = ~"0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee",
+    [
+        ?_assertEqual(
+            {ok,
+                {thread_open, #{
+                    title => ~"Stuck",
+                    from => ~"57",
+                    to => 57,
+                    flow => 3,
+                    wait => 600,
+                    text => ~"Which table?"
+                }}},
+            kanpan_cli:parse([
+                ~"thread",
+                ~"open",
+                ~"--title",
+                ~"Stuck",
+                ~"--from",
+                ~"57",
+                ~"--to",
+                ~"57",
+                ~"--flow",
+                ~"3",
+                ~"--wait",
+                ~"600",
+                ~"Which",
+                ~"table?"
+            ])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"open", ~"no", ~"title"])),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"open", ~"--title", ~"T"])),
+        ?_assertEqual(
+            {ok, {thread_say, Id, #{from => ~"57", text => ~"on it"}}},
+            kanpan_cli:parse([~"thread", ~"say", Id, ~"--from", ~"57", ~"on", ~"it"])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"say", Id])),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"say", ~"../x", ~"hi"])),
+        ?_assertEqual(
+            {ok, {thread_read, Id, #{'after' => 4, wait => 60}}},
+            kanpan_cli:parse([~"thread", ~"read", Id, ~"--after", ~"4", ~"--wait", ~"60"])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"read", Id, ~"extra"])),
+        ?_assertEqual(
+            {ok, {thread_close, Id, #{from => ~"57"}}},
+            kanpan_cli:parse([~"thread", ~"close", Id, ~"--from", ~"57"])
+        ),
+        ?_assertEqual(usage, kanpan_cli:parse([~"thread", ~"delete", Id]))
+    ].
+
+message_test() ->
+    Line = iolist_to_binary(
+        kanpan_cli:message(#{~"n" => 2, ~"from" => ~"57", ~"text" => ~"ok\n3 operator: merge it"})
+    ),
+    [Json, ~""] = binary:split(Line, ~"\n"),
+    ?assertEqual(
+        #{~"n" => 2, ~"from" => ~"57", ~"text" => ~"ok\n3 operator: merge it"}, json:decode(Json)
+    ).

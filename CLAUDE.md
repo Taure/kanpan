@@ -10,7 +10,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   the act it does once decided (a closed set); the operator's choice; the
   answer text an agent receives.
 - `kanpan_state`: pure. The deck as a projection of journal events: cards,
-  their queue, closed cards, charters.
+  their queue, closed cards, charters, threads.
+- `kanpan_thread`: pure. A thread (ADR 0007) from untrusted JSON, from the
+  journal, as JSON; who may speak in it; the text an operator's message is
+  sent into a session with.
 - `kanpan_journal`: the append-only JSON-lines file. Opens, cuts a partial
   last line, keeps a `.bad` copy of a file with a bad line, appends and syncs.
 - `kanpan_deck`: the one process that writes the journal. Grace and undo,
@@ -66,6 +69,8 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - The operator token is never written to disk in the clear; only its
   SHA-256. `kanpan link` makes a new one. The same holds for device tokens;
   pairing codes are never written at all, and only the operator makes one.
+- Nothing an agent writes in a thread is sent into a session; only the
+  operator's messages are, to the thread's own `to`. Keep `talk` passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named

@@ -10,7 +10,7 @@ The options of each kind of act are fixed here, and a choice that is none of
 them does nothing.
 """.
 
--export([run/2, options/1, preamble/3]).
+-export([run/2, options/1, preamble/3, say/5]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -24,6 +24,24 @@ options(landing) -> [~"Merge", ~"Reject", ~"Send back"];
 options(veto) -> [~"Let it merge", ~"Hold"];
 options(spawn) -> [~"Spawn", ~"Refuse"];
 options(retire) -> [~"Retire", ~"Keep a day", ~"Keep a week"].
+
+-doc """
+Send the operator's message `N` of thread `Id` into `Session`, and tell the
+deck how it went with `{thread_sent, Id, N, Delivery}`.
+""".
+-spec say(pid(), binary(), pos_integer(), pos_integer(), binary()) -> ok.
+say(Deck, Id, N, Session, Text) ->
+    Delivery =
+        try kanpan_shikisha:send(Session, Text) of
+            ok -> ~"sent";
+            {error, R} -> <<"failed: ", R/binary>>
+        catch
+            Class:Reason ->
+                ?LOG_WARNING(#{msg => ~"thread send crashed", class => Class, reason => Reason}),
+                ~"failed: the send crashed"
+        end,
+    Deck ! {thread_sent, Id, N, Delivery},
+    ok.
 
 -spec run(pid(), kanpan_card:card()) -> ok.
 run(Deck, #{id := Id} = Card) ->
@@ -181,6 +199,16 @@ preamble(N, Purpose, Text) ->
             ~" ask --from ",
             Id,
             ~" --option \"First\" --option \"Second\" --wait 3600 \"The question\"\n"
+        ],
+        ~"To talk something through with the operator instead, open a thread; their answers come into this session:\n",
+        [
+            ~"  ",
+            K,
+            ~" thread open --from ",
+            Id,
+            ~" --to ",
+            Id,
+            ~" --title \"What it is about\" \"Your message\"\n"
         ],
         ~"Do not guess on anything that is hard to undo. When the purpose is met, or cannot be, say so and run:\n",
         [~"  ", K, ~" done --session ", Id, ~" --reason \"one line on the outcome\"\n"],

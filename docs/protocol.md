@@ -53,6 +53,30 @@ them does the act:
 | `spawn` | Spawn, Refuse |
 | `retire` | Retire, Keep a day, Keep a week |
 
+## Threads
+
+A thread (ADR 0007), as `GET /threads/:id` gives it:
+
+    {"id": "...", "title": "Stuck on the schema", "from": "57", "to": 57,
+     "flow": null, "status": "open", "opened": 1767052800000, "count": 3,
+     "read": 3, "unread": 0, "last": {"from": "operator", "at": 1767052900000},
+     "messages": [{"n": 1, "from": "57", "text": "Which table?",
+                   "at": 1767052800000, "delivery": null}, ...]}
+
+`from` is `operator` or the agent's id. An operator's message in a thread
+with a `to` session is sent into that session; its `delivery` says whether
+it got there. The state keeps the 200 last messages of each thread.
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| POST | `/threads` | both | Open. Body: `title`, `text` (the first message, at most 4000 bytes), `to` (a session; an agent's must equal its `from`), `flow`, and for an agent `from`. 201 with the thread. An agent has at most 10 open threads; there are at most 100. |
+| GET | `/threads/:id` | both | The thread. `?after=N` gives only the messages after `N`; with `?wait=S` it waits up to 55 s for the operator to say something after `N`, or to close it. |
+| POST | `/threads/:id/say` | both | Body: `text`, and for an agent `from`. An agent speaks only in a thread it opened or one sent to its session, and at most 20 times since the operator last did. |
+| POST | `/threads/:id/read` | operator | Body: `n`. The operator has read up to message `n`. |
+| POST | `/threads/:id/close` | both | The operator, or the agent that opened it (`from`). |
+
+`/state` lists every thread kept, without messages, under `deck.threads`.
+
 ## Screen
 
 | Method | Path | Who | What |

@@ -26,6 +26,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **A reaper that only asks.** A session idle beyond its limit, or one with no
   recorded purpose, gets a card: Retire, Keep a day, Keep a week. Nothing is
   closed without a pick.
+- **Talk.** An agent opens a thread when a card is not enough; the
+  operator answers from the deck or the phone, and the answer goes into
+  the agent's session. The operator can start a thread to any session.
 - **What got done.** The Done tab tells what the fleet's flows did since
   you last looked: started, pull requests opened, merged (and by which
   standing order), held, rejected, failed.
