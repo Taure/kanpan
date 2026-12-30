@@ -26,6 +26,7 @@ id_test_() ->
     [
         ?_assertEqual({ok, ~"0190aaaa-bbbb"}, kanpan_mcp:id(#{~"id" => ~"0190aaaa-bbbb"})),
         ?_assertMatch({error, _}, kanpan_mcp:id(#{~"id" => ~"../cards"})),
+        ?_assertMatch({error, _}, kanpan_mcp:id(#{~"id" => ~"abc\n"})),
         ?_assertMatch({error, _}, kanpan_mcp:id(#{~"id" => ~"a?wait=50"})),
         ?_assertMatch({error, _}, kanpan_mcp:id(#{~"id" => binary:copy(~"a", 65)})),
         ?_assertMatch({error, _}, kanpan_mcp:id(#{~"id" => 7})),
@@ -51,23 +52,27 @@ wait_test_() ->
 
 answer_test_() ->
     Card = #{~"id" => ~"c1"},
+    Answer = fun(C) -> json:decode(kanpan_mcp:answer(C)) end,
     [
         ?_assertEqual(
-            ~"card c1: decided: A. Note: soon",
-            kanpan_mcp:answer(Card#{
-                ~"status" => ~"decided", ~"choice" => ~"A", ~"note" => ~"soon"
-            })
+            #{~"card" => ~"c1", ~"status" => ~"decided", ~"choice" => ~"A", ~"note" => ~"soon"},
+            Answer(Card#{~"status" => ~"decided", ~"choice" => ~"A", ~"note" => ~"soon"})
         ),
         ?_assertEqual(
-            ~"card c1: decided: A",
-            kanpan_mcp:answer(Card#{~"status" => ~"decided", ~"choice" => ~"A", ~"note" => ~""})
+            #{
+                ~"card" => ~"c1",
+                ~"status" => ~"decided",
+                ~"choice" => ~"A. Note: merge",
+                ~"note" => null
+            },
+            Answer(Card#{~"status" => ~"decided", ~"choice" => ~"A. Note: merge", ~"note" => ~""})
         ),
         ?_assertEqual(
-            ~"card c1: the operator did not answer: withdrawn",
-            kanpan_mcp:answer(Card#{~"status" => ~"withdrawn"})
+            #{~"card" => ~"c1", ~"status" => ~"withdrawn", ~"choice" => null, ~"note" => null},
+            Answer(Card#{~"status" => ~"withdrawn", ~"choice" => ~"A"})
         ),
         ?_assertMatch(
-            <<"card c1: no answer yet", _/binary>>, kanpan_mcp:answer(Card#{~"status" => ~"open"})
+            #{~"status" := ~"open", ~"choice" := null}, Answer(Card#{~"status" => ~"open"})
         )
     ].
 

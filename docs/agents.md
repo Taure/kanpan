@@ -90,7 +90,10 @@ agent asks and talks without a shell command to allow:
 | `thread_read` | `kanpan thread read`, one JSON object a line; `wait` up to 50 seconds |
 | `thread_close` | `kanpan thread close` |
 
-Every tool takes `from`, your session id, where the command does. Add it
+`ask` and `card` answer with one JSON object, `{"card", "status",
+"choice", "note"}`; `status` is `decided`, `pending`, `open`, `dismissed`
+or `withdrawn`. Every tool takes `from`, your session id, where the
+command does. Add it
 to Claude Code with `claude mcp add --scope user kanpan -- kanpan mcp`; to
 Mistral Vibe with an `[[mcp_servers]]` entry of `transport = "stdio"`,
 `command = "kanpan"`, `args = ["mcp"]`.

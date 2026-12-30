@@ -666,14 +666,19 @@ mcp(_Config) ->
     {ok, Read} = kanpan_mcp_thread_read:call(#{~"id" => Id, ~"after" => 2, ~"wait" => 1}),
     [Line, <<"thread ", _/binary>>] = binary:split(Read, ~"\n"),
     #{~"n" := 3, ~"from" := ~"operator", ~"text" := Forged} = json:decode(Line),
-    {ok, <<"card ", Asked/binary>>} = kanpan_mcp_ask:call(#{
+    {ok, Asked} = kanpan_mcp_ask:call(#{
         ~"from" => 57, ~"title" => ~"Which table?", ~"options" => [~"jobs", ~"tasks"]
     }),
-    [Card | _] = binary:split(Asked, ~":"),
+    #{~"card" := Card, ~"status" := ~"open"} = json:decode(Asked),
     {200, _} = post(operator, card(Card, "pick"), #{choice => ~"jobs"}),
     wait_until(
         fun() -> kanpan_mcp_card:call(#{~"id" => Card, ~"wait" => 1}) end,
-        fun({ok, Text}) -> binary:match(Text, ~"decided: jobs") =/= nomatch end
+        fun({ok, Text}) ->
+            case json:decode(Text) of
+                #{~"status" := ~"decided", ~"choice" := ~"jobs"} -> true;
+                _ -> false
+            end
+        end
     ),
     {ok, ~"closed"} = kanpan_mcp_thread_close:call(#{~"id" => Id, ~"from" => 57}),
     {ok, <<_/binary>>} = kanpan_mcp_thread_read:call(#{~"id" => Id}),
