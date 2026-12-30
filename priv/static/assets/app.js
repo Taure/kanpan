@@ -466,7 +466,8 @@
   function renderTalk(threads, sessions) {
     const unread = threads.filter((t) => t.status === "open").reduce((n, t) => n + t.unread, 0);
     $("n-talk").textContent = unread ? String(unread) : "";
-    const open = threads.filter((t) => t.status === "open").sort((a, b) => lastAt(b) - lastAt(a));
+    const open = threads.filter((t) => t.status === "open")
+      .sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || lastAt(b) - lastAt(a));
     const shut = threads.filter((t) => t.status !== "open").sort((a, b) => lastAt(b) - lastAt(a)).slice(0, 10);
     const list = $("threads");
     list.replaceChildren();
@@ -494,9 +495,28 @@
         el("span", { class: "title" }, t.title),
         t.unread ? el("span", { class: "count" }, String(t.unread)) : null,
         el("span", { class: "state " + t.status }, t.status)),
-      el("div", { class: "sub" },
-        (t.goal ? "goal · " : "") + "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
+      el("div", { class: "sub" }, t.goal ? progress(t) :
+        "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
         " · " + t.count + (t.count === 1 ? " message" : " messages") + " · " + ago(lastAt(t))));
+  }
+
+  // The conductor's flow and the flows its proposals started, as the fleet last read them.
+  function work(t) {
+    const flows = (state.data && state.data.fleet.flows) || [];
+    return flows.filter((f) => f.id === t.flow || f.parent === t.flow).sort((a, b) => a.id - b.id);
+  }
+
+  function progress(t) {
+    const started = work(t).filter((f) => f.id !== t.flow);
+    const count = (pred) => started.filter(pred).length;
+    const cost = work(t).reduce((n, f) => n + f.cost, 0);
+    const parts = ["goal", started.length + (started.length === 1 ? " flow" : " flows")];
+    const merged = count((f) => f.reason === "merged");
+    const gated = count((f) => f.state === "at_gate");
+    if (merged) parts.push(merged + " merged");
+    if (gated) parts.push(gated + " at the gate");
+    parts.push("$" + cost.toFixed(2), ago(lastAt(t)));
+    return parts.join(" · ");
   }
 
   function showThread(id) {
@@ -566,13 +586,12 @@
     panel.classList.toggle("hidden", !t.goal);
     if (!t.goal) return;
     $("talk-done").textContent = t.goal;
-    const flows = (state.data && state.data.fleet.flows) || [];
-    const mine = flows.filter((f) => f.id === t.flow || f.parent === t.flow).sort((a, b) => a.id - b.id);
-    const work = $("talk-work");
-    work.replaceChildren();
-    if (!mine.length) work.append(el("p", { class: "hint" }, "Nothing started yet."));
+    const mine = work(t);
+    const box = $("talk-work");
+    box.replaceChildren();
+    if (!mine.length) box.append(el("p", { class: "hint" }, "Nothing started yet."));
     mine.forEach((f) =>
-      work.append(el("div", { class: "session" },
+      box.append(el("div", { class: "session" },
         el("div", { class: "head" },
           el("span", { class: "id" }, "#" + f.id),
           el("span", { class: "title" }, f.id === t.flow ? "conductor" : f.kind),
