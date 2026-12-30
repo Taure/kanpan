@@ -42,7 +42,7 @@ guard(Req, Roles) ->
                 end,
             Token = bearer(Req),
             case kanpan_config:check(Token, Allowed) of
-                {ok, Role} -> {true, #{role => Role, device => device(Token)}};
+                {ok, Role} -> {true, #{role => Role, device => device(Token), remote => Remote}};
                 error -> refuse(401, ~"a valid token is required")
             end;
         Refused ->

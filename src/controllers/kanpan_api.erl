@@ -186,7 +186,7 @@ pair(Req) ->
 
 -spec devices(cowboy_req:req()) -> tuple().
 devices(#{method := ~"POST"} = Req) ->
-    operator(Req, fun() ->
+    desk(Req, fun() ->
         with_body(Req, fun
             (#{~"name" := Name}) when is_binary(Name) ->
                 case {kanpan_remote:url(), kanpan_remote:code(Name)} of
@@ -213,7 +213,7 @@ devices(Req) ->
 
 -spec unlink(cowboy_req:req()) -> tuple().
 unlink(#{bindings := #{~"name" := Name}} = Req) when is_binary(Name) ->
-    operator(Req, fun() ->
+    desk(Req, fun() ->
         case kanpan_config:unlink(Name) of
             ok ->
                 ?LOG_NOTICE(#{msg => ~"device unlinked", device => Name}),
@@ -222,6 +222,14 @@ unlink(#{bindings := #{~"name" := Name}} = Req) when is_binary(Name) ->
                 fail(404, ~"no such device")
         end
     end).
+
+%% Devices are paired and unlinked only from the desk: the operator's own
+%% token on the loopback listener. A device token cannot make another
+%% device, so unlinking a lost phone ends its access.
+desk(#{auth_data := #{role := operator, device := none, remote := false}}, Then) ->
+    Then();
+desk(_, _) ->
+    fail(403, ~"devices are managed from the desk").
 
 device(#{auth_data := #{device := D}}) when is_binary(D) -> D;
 device(_) -> none.

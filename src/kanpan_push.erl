@@ -160,12 +160,16 @@ handle_info({'DOWN', _, process, _, _}, S) ->
 handle_info(_, S) ->
     {noreply, S}.
 
--doc "The state as a crash report or `sys:get_state` shows it: no keys, no endpoints.".
+-doc "The state and last message as a crash report or `sys:get_state` shows them: no keys, no endpoints.".
 -spec format_status(map()) -> map().
 format_status(#{state := #{subs := Subs} = S} = Status) when is_list(Subs) ->
-    Status#{state := S#{keys := redacted, subs := length(Subs)}};
+    message(Status#{state := S#{keys := redacted, subs := length(Subs)}});
 format_status(Status) ->
-    Status.
+    message(Status).
+
+message(#{message := {subscribe, _}} = Status) -> Status#{message := {subscribe, redacted}};
+message(#{message := {unsubscribe, _}} = Status) -> Status#{message := {unsubscribe, redacted}};
+message(Status) -> Status.
 
 deliver(#{endpoint := E, p256dh := Ua, auth := Auth}, Body, Keys) ->
     Host = host(E),

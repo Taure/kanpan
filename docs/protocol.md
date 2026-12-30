@@ -69,11 +69,13 @@ them does the act:
 | DELETE | `/push` | operator | Body: `{"endpoint"}`. |
 | POST | `/push/test` | operator | Push the current count now. |
 | GET | `/devices` | operator | `{"devices", "url"}`: paired devices, and the remote URL or null. |
-| POST | `/devices` | operator | Body: `{"name"}`. A pairing code for it: `{"url", "code"}`, 201. |
-| DELETE | `/devices/:name` | operator | Unlink: the device's token stops working. |
+| POST | `/devices` | desk | Body: `{"name"}`. A pairing code for it: `{"url", "code"}`, 201. |
+| DELETE | `/devices/:name` | desk | Unlink: the device's token stops working. |
 | POST | `/pair` (not under `/api`) | no token, remote listener only | Body: `{"code"}`. Answers `{"device", "token"}`, or 403. |
 
-A push payload is `{"open": N}`, encrypted for the subscription.
+A push payload is `{"open": N}`, encrypted for the subscription. "desk" is
+the operator token on the loopback listener: a device token cannot pair or
+unlink devices, so unlinking a lost phone ends its access.
 
 ## Fleet
 

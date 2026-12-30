@@ -283,13 +283,25 @@ remote(_Config) ->
     {ok, Code2} = kanpan_remote:code(~"tablet"),
     [{403, _} = Pair(~"AAAAAAAA", [Here, Origin]) || _ <- lists:seq(1, 5)],
     {403, _} = Pair(Code2, [Here, Origin]),
-    {404, _} = request(
-        delete, "/api/devices/tablet", [Bearer, Here, Origin], {"application/json", ~"{}"}
+    {403, _} = request(
+        post, "/api/devices", [Bearer, Here, Origin], {"application/json", ~"{\"name\":\"x\"}"}
     ),
-    {200, _} = request(
+    {403, _} = request(
+        post,
+        "/api/devices",
+        [auth(operator), Here, Origin],
+        {"application/json", ~"{\"name\":\"x\"}"}
+    ),
+    {403, _} = request(
         delete, "/api/devices/phone", [Bearer, Here, Origin], {"application/json", ~"{}"}
     ),
-    {401, _} = request(get, "/api/state", [Bearer, Here], none).
+    application:unset_env(kanpan, remote),
+    {403, _} = request(delete, "/api/devices/phone", [Bearer], {"application/json", ~"{}"}),
+    {404, _} = request(
+        delete, "/api/devices/tablet", [auth(operator)], {"application/json", ~"{}"}
+    ),
+    {200, _} = request(delete, "/api/devices/phone", [auth(operator)], {"application/json", ~"{}"}),
+    {401, _} = request(get, "/api/state", [Bearer], none).
 
 headers(_Config) ->
     Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),

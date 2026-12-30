@@ -463,6 +463,7 @@
   // Devices: phones paired over the mesh, each with the operator's rights until unlinked.
   async function loadDevices() {
     const list = $("device-list");
+    const desk = location.protocol !== "https:";
     try {
       const { devices, url } = await api("GET", "/api/devices");
       $("n-devices").textContent = devices.length ? String(devices.length) : "";
@@ -473,10 +474,11 @@
           catch (e) { toast(e.message); }
           loadDevices();
         });
-        return el("div", { class: "session" }, el("div", { class: "head" }, el("span", { class: "title" }, d)), el("div", { class: "acts" }, unlink));
+        return el("div", { class: "session" }, el("div", { class: "head" }, el("span", { class: "title" }, d)), desk ? el("div", { class: "acts" }, unlink) : null);
       }));
-      $("device-form").classList.toggle("hidden", !url);
-      if (!url) $("device-msg").textContent = "Set remote.json to pair a phone (see the README).";
+      $("device-form").classList.toggle("hidden", !url || !desk);
+      if (!desk) $("device-msg").textContent = "Pair and unlink devices from the deck at your desk.";
+      else if (!url) $("device-msg").textContent = "Set remote.json to pair a phone (see the README).";
     } catch (e) {
       list.replaceChildren(el("div", { class: "warn" }, e.message));
     }

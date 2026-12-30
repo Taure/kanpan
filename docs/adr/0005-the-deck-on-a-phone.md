@@ -33,14 +33,17 @@ than a pick on the deck. ntfy and similar services see every message.
 - **The phone is a PWA.** The deck is installed from the browser to the home
   screen, with its own icons and no browser chrome. No store, no native
   code, the same page as the desk.
-- **A device token per phone, by pairing from the deck.** The operator,
-  signed in on the deck, asks for a code for a named device: eight
+- **A device token per phone, by pairing from the desk.** The operator,
+  signed in on the deck at the desk (the loopback listener, with the
+  operator token, not a device's), asks for a code for a named device: eight
   characters (40 bits), held in memory only, that lasts ten minutes and dies
   after one use or five wrong tries. The phone enters it on the remote page
   and gets a token of its own, kept as a hash in `devices/`. The token never
   travels through a chat or a clipboard, and the desk's link stays the
   desk's. There is no command for it: a code needs the operator's token, so
   an agent with the agent token cannot pair itself a device.
+- **Devices are managed from the desk only.** A device token cannot pair
+  another device or unlink one, so unlinking a lost phone ends its access.
 - **Pairing shows.** Codes made, devices paired, wrong codes and unlinks are
   logged. The deck lists the paired devices with a hold to unlink, and
   `kanpan link` names the devices that stay paired after it.
