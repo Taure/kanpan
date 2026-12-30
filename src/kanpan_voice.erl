@@ -10,12 +10,12 @@ of `whisper-cli`, `model`, the full path of a ggml model, and optionally
 
 One recording at a time: a second one while whisper runs is refused. The
 audio is written 0600 under kanpan's directory and deleted when whisper is
-done. Neither the audio nor the text reaches the log.
+done, or when kanpan next starts. Neither the audio nor the text reaches the log.
 """.
 -behaviour(gen_server).
 
 -export([start_link/0, text/1, on/0, wav/1]).
--export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/file.hrl").
 -include_lib("kernel/include/logger.hrl").
@@ -23,7 +23,7 @@ done. Neither the audio nor the text reaches the log.
 -define(RATE, 16000).
 -define(MAX_SECONDS, 120).
 -define(MAX_DATA, (?MAX_SECONDS * ?RATE * 2)).
--define(TIMEOUT, 90000).
+-define(TIMEOUT, 50000).
 -define(MAX_OUT, 65536).
 
 -type settings() :: #{cli := binary(), model := binary(), language := binary()}.
@@ -45,10 +45,12 @@ on() ->
 text(Wav) ->
     case wav(Wav) of
         ok ->
-            case gen_server:call(?MODULE, {text, Wav}, ?TIMEOUT + 5000) of
+            try gen_server:call(?MODULE, {text, Wav}, ?TIMEOUT + 5000) of
                 {ok, T} when is_binary(T) -> {ok, T};
                 {error, busy} -> {error, busy};
                 {error, E} when is_binary(E) -> {error, E}
+            catch
+                exit:_ -> {error, ~"speech to text failed"}
             end;
         {error, _} = E ->
             E
@@ -64,10 +66,14 @@ wav(<<"RIFF", _:32, "WAVE", Chunks/binary>>) ->
 wav(_) ->
     {error, ~"the recording must be a WAV file"}.
 
-chunks(<<"fmt ", Size:32/little, Fmt:Size/binary, Rest/binary>>, _) ->
+chunks(<<"fmt ", Size:32/little, Fmt:Size/binary, Rest/binary>>, undefined) ->
     chunks(pad(Size, Rest), fmt(Fmt));
-chunks(<<"data", Size:32/little, _/binary>>, ok) when Size =< ?MAX_DATA ->
+chunks(<<"data", Size:32/little, Rest/binary>>, ok) when
+    Size =< ?MAX_DATA, byte_size(Rest) >= Size
+->
     ok;
+chunks(<<"data", Size:32/little, _/binary>>, ok) when Size =< ?MAX_DATA ->
+    {error, ~"the recording is cut short"};
 chunks(<<"data", _:32/little, _/binary>>, ok) ->
     {error, ~"a recording is at most two minutes"};
 chunks(<<"data", _/binary>>, _) ->
@@ -86,16 +92,24 @@ pad(_, Rest) -> Rest.
 
 %% Server
 
--spec init([]) -> {ok, #{busy := none | {pid(), reference()}, from := term()}}.
+-spec init([]) -> {ok, #{busy := none | pid(), from := term()}}.
 init([]) ->
     process_flag(trap_exit, true),
+    Dir = dir(),
+    case file:list_dir(Dir) of
+        {ok, Names} -> [file:delete(filename:join(Dir, N)) || N <- Names];
+        {error, _} -> []
+    end,
     {ok, #{busy => none, from => none}}.
 
 -spec handle_call(term(), gen_server:from(), map()) -> {reply, term(), map()} | {noreply, map()}.
 handle_call({text, Wav}, From, #{busy := none} = S) when is_binary(Wav) ->
     case settings() of
         {ok, Settings} ->
-            Pid = spawn_link(fun() -> exit({done, run(Wav, Settings)}) end),
+            Pid = spawn_link(fun() ->
+                process_flag(trap_exit, true),
+                exit({done, run(Wav, Settings)})
+            end),
             {noreply, S#{busy := Pid, from := From}};
         {error, _} = E ->
             {reply, E, S}
@@ -122,11 +136,21 @@ handle_info({'EXIT', Pid, Why}, #{busy := Pid, from := From} = S) ->
 handle_info(_, S) ->
     {noreply, S}.
 
+-spec terminate(term(), map()) -> ok.
+terminate(_, #{busy := Pid}) when is_pid(Pid) ->
+    exit(Pid, shutdown),
+    receive
+        {'EXIT', Pid, _} -> ok
+    after 5000 -> ok
+    end;
+terminate(_, _) ->
+    ok.
+
 %% Running whisper
 
 -spec run(binary(), settings()) -> {ok, binary()} | {error, binary()}.
 run(Wav, #{cli := Cli, model := Model, language := Language}) ->
-    Dir = filename:join(kanpan_config:dir(), ~"voice"),
+    Dir = dir(),
     ok = filelib:ensure_path(Dir),
     ok = file:change_mode(Dir, 8#700),
     File = filename:join(Dir, <<
@@ -164,7 +188,10 @@ collect(Port, Acc, Size, Deadline) when is_integer(Deadline) ->
             {ok, tidy(iolist_to_binary(Acc))};
         {Port, {exit_status, Code}} ->
             ?LOG_WARNING(#{msg => ~"whisper failed", status => Code}),
-            {error, ~"speech to text failed"}
+            {error, ~"speech to text failed"};
+        {'EXIT', Pid, _} when is_pid(Pid) ->
+            kill(Port),
+            {error, ~"speech to text was stopped"}
     after Left ->
         kill(Port),
         {error, ~"speech to text took too long"}
@@ -185,6 +212,9 @@ kill(Port) ->
     catch
         error:badarg -> ok
     end.
+
+dir() ->
+    filename:join(kanpan_config:dir(), ~"voice").
 
 tidy(Out) ->
     Words = [T || L <- binary:split(Out, ~"\n", [global]), T <- [trim(L)], T =/= <<>>],

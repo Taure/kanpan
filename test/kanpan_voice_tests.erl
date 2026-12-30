@@ -19,14 +19,25 @@ wav_test_() ->
         ?_assertMatch(
             {error, _}, kanpan_voice:wav(<<"RIFF", 0:32, "WAVEjunk", 99:32/little, 0:32>>)
         ),
-        ?_assertMatch({error, _}, kanpan_voice:wav(42))
+        ?_assertMatch({error, _}, kanpan_voice:wav(42)),
+        ?_assertMatch({error, _}, kanpan_voice:wav(short(wav(1, 16000, 16, 320)))),
+        ?_assertMatch({error, _}, kanpan_voice:wav(twice(wav(1, 16000, 16, 320))))
     ].
 
-%% A header that says `Data` bytes of audio; the audio itself is left out, as
-%% only the header is read.
 wav(Channels, Rate, Bits, Data) ->
-    <<"RIFF", (36 + Data):32/little, "WAVE", "fmt ", 16:32/little, 1:16/little, Channels:16/little,
-        Rate:32/little, (Rate * 2):32/little, 2:16/little, Bits:16/little, "data", Data:32/little>>.
+    <<"RIFF", (36 + Data):32/little, "WAVE", (fmt(Channels, Rate, Bits))/binary, "data",
+        Data:32/little, 0:(Data * 8)>>.
+
+fmt(Channels, Rate, Bits) ->
+    <<"fmt ", 16:32/little, 1:16/little, Channels:16/little, Rate:32/little, (Rate * 2):32/little,
+        2:16/little, Bits:16/little>>.
+
+short(Wav) ->
+    binary:part(Wav, 0, byte_size(Wav) - 2).
+
+%% A second fmt chunk after a wrong first one does not make the file right.
+twice(<<Head:12/binary, Rest/binary>>) ->
+    <<Head/binary, (fmt(8, 48000, 16))/binary, Rest/binary>>.
 
 list_chunk(<<Head:12/binary, Rest/binary>>) ->
     <<Head/binary, "LIST", 3:32/little, "abc", 0, Rest/binary>>.

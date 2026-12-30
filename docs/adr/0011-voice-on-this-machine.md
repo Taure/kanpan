@@ -31,10 +31,12 @@ seconds per recording.
   `POST /api/voice` turns a recording into text, both for the operator and
   devices. No agent token reaches them.
 - **One at a time, bounded.** One recording runs at a time; another is
-  refused with 503. whisper gets 90 seconds and 64 KB of output, then is
+  refused with 503. whisper gets 50 seconds and 64 KB of output, then is
   killed. It runs by full path without a shell, with fixed arguments.
 - **Nothing kept.** The recording is written 0600 under kanpan's directory
-  for whisper to read and deleted when it is done. Neither the audio nor the
+  for whisper to read and deleted when it is done; one left by a crash is
+  deleted when kanpan starts, and whisper is killed when kanpan stops.
+  Neither the audio nor the
   text reaches the journal or the log.
 - **Set up by a file.** `voice.json` in kanpan's directory names `cli`,
   `model` and optionally `language` (`auto` or two letters). Without it the

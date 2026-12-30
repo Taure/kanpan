@@ -490,6 +490,22 @@ voice(_Config) ->
         {first, {200, _}} -> ok
     after 10000 -> ct:fail(no_first)
     end,
+    spawn_link(fun() ->
+        _ = inets:start(httpc, [{profile, stopped}]),
+        put(profile, stopped),
+        Self ! {stopped, post(operator, "/api/voice", #{audio => Wav})}
+    end),
+    timer:sleep(500),
+    Voice = <<Dir/binary, "/voice">>,
+    {ok, [_]} = file:list_dir(Voice),
+    ok = supervisor:terminate_child(kanpan_sup, kanpan_voice),
+    receive
+        {stopped, {400, #{~"error" := ~"speech to text failed"}}} -> ok
+    after 10000 -> ct:fail(no_stopped)
+    end,
+    ok = file:write_file(<<Voice/binary, "/left.wav">>, ~"old"),
+    {ok, _} = supervisor:restart_child(kanpan_sup, kanpan_voice),
+    {ok, []} = file:list_dir(Voice),
     ok = file:delete(Slow),
     ok = file:write_file(Broken, ~""),
     {400, #{~"error" := ~"speech to text failed"}} = post(operator, "/api/voice", #{audio => Wav}),

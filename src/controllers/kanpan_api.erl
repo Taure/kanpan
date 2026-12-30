@@ -144,7 +144,7 @@ voice(#{method := ~"GET"} = Req) ->
     operator(Req, fun() -> {json, 200, #{}, #{on => kanpan_voice:on()}} end);
 voice(Req) ->
     operator(Req, fun() ->
-        with_body(Req, ?MAX_VOICE, fun
+        with_body(Req, ?MAX_VOICE, 60000, fun
             (#{~"audio" := B64}) when is_binary(B64) ->
                 try base64:decode(B64) of
                     Wav ->
@@ -397,22 +397,42 @@ role(#{auth_data := #{role := Role}}) -> Role;
 role(_) -> agent.
 
 with_body(Req, Then) ->
-    with_body(Req, ?MAX_BODY, Then).
+    with_body(Req, ?MAX_BODY, 5000, Then).
 
-with_body(Req, Max, Then) ->
+with_body(Req, Max, Wait, Then) ->
     case cowboy_req:has_body(Req) of
         false ->
             Then(#{});
         true ->
-            case cowboy_req:read_body(Req, #{length => Max, period => 15000}) of
-                {ok, Bin, _} when byte_size(Bin) =< Max ->
+            case body(Req, Max, erlang:monotonic_time(millisecond) + Wait, []) of
+                {ok, Bin} ->
                     case kanpan_json:decode(Bin) of
                         {ok, #{} = Body} -> Then(Body);
                         _ -> fail(400, ~"the body must be a JSON object")
                     end;
-                _ ->
-                    fail(413, ~"the body is too large")
+                large ->
+                    fail(413, ~"the body is too large");
+                slow ->
+                    fail(408, ~"the body took too long to arrive")
             end
+    end.
+
+-spec body(cowboy_req:req(), non_neg_integer(), integer(), iodata()) ->
+    {ok, binary()} | large | slow.
+body(Req, Max, Deadline, Acc) ->
+    case Deadline - erlang:monotonic_time(millisecond) of
+        Left when Left > 0 ->
+            {Done, Data, Req1} = cowboy_req:read_body(Req, #{
+                length => Max, period => min(Left, 5000)
+            }),
+            All = [Acc, Data],
+            case {iolist_size(All) =< Max, Done} of
+                {false, _} -> large;
+                {true, ok} -> {ok, iolist_to_binary(All)};
+                {true, more} -> body(Req1, Max, Deadline, All)
+            end;
+        _ ->
+            slow
     end.
 
 session(Sid, Then) ->
