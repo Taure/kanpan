@@ -53,7 +53,7 @@ act(#{act := #{do := allow, session := S, request := R}, choice := ~"Allow"}) ->
 act(#{act := #{do := allow, session := S, request := R}, choice := ~"Deny", note := Note}) ->
     done(kanpan_shikisha:deny(S, R, Note), ~"denied");
 act(#{act := #{do := gate, flow := F} = Gate} = Card) ->
-    case at_gate(F, maps:get(round, Gate, any)) of
+    case at_gate(F, maps:get(round, Gate, any), maps:get(turns, Gate, any)) of
         true -> gate(Card);
         false -> {error, ~"the flow is no longer at the gate this card showed"};
         {error, _} = E -> E
@@ -89,14 +89,15 @@ gate(#{act := #{flow := F}, choice := ~"Send back", note := Note}) ->
 gate(_) ->
     {error, ~"nothing to do for that choice"}.
 
-at_gate(F, Round) ->
+at_gate(F, Round, Turns) ->
     case kanpan_shikisha:flows() of
         {ok, Flows} ->
             [
                 Id
-             || #{id := Id, state := ~"at_gate", round := R} <- Flows,
+             || #{id := Id, state := ~"at_gate", round := R, turns := T} <- Flows,
                 Id =:= F,
-                Round =:= any orelse R =:= Round
+                Round =:= any orelse R =:= Round,
+                Turns =:= any orelse T =:= Turns
             ] =/= [];
         {error, _} = E ->
             E
