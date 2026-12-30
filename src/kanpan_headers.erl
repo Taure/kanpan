@@ -30,7 +30,7 @@ Call once at startup, after Nova is up.
 -spec install() -> ok.
 install() ->
     ok = nova_handlers:unregister_handler(status),
-    ok = nova_handlers:register_handler(status, fun ?MODULE:handle_status/3).
+    ok = nova_handlers:register_handler(status, {?MODULE, handle_status}).
 
 -doc "The `{status, Code}` handler, with the headers set on the request.".
 -spec handle_status(
