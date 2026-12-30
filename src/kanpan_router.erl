@@ -15,7 +15,16 @@ routes(_Environment) ->
                 {"/manifest.json", "static/manifest.json", #{
                     mimetype => ~"application/manifest+json"
                 }},
+                {"/sw.js", "static/sw.js", #{mimetype => ~"text/javascript"}},
                 {"/assets/[...]", "static/assets"}
+            ]
+        },
+        #{
+            prefix => "",
+            security => fun kanpan_auth:pairing/1,
+            plugins => [{pre_request, kanpan_headers, #{}}],
+            routes => [
+                {"/pair", fun kanpan_api:pair/1, #{methods => [post]}}
             ]
         },
         #{
@@ -26,6 +35,9 @@ routes(_Environment) ->
                 {"/state", fun kanpan_api:state/1, #{methods => [get]}},
                 {"/wait", fun kanpan_api:wait/1, #{methods => [get]}},
                 {"/stats", fun kanpan_api:stats/1, #{methods => [get]}},
+                {"/push/key", fun kanpan_api:push_key/1, #{methods => [get]}},
+                {"/push", fun kanpan_api:push/1, #{methods => [post, delete]}},
+                {"/push/test", fun kanpan_api:push_test/1, #{methods => [post]}},
                 {"/cards", fun kanpan_api:ask/1, #{methods => [post]}},
                 {"/cards/:id", fun kanpan_api:card/1, #{methods => [get]}},
                 {"/cards/:id/:action", fun kanpan_api:act/1, #{methods => [post]}},

@@ -51,3 +51,52 @@ tokens_test() ->
     ?assertEqual({ok, operator}, kanpan_config:check(Op2, [operator])),
     ?assertEqual(error, kanpan_config:check(~"short", [operator])),
     application:unset_env(kanpan, dir).
+
+devices_test() ->
+    Dir = filename:join("/tmp", "kanpan_dev_" ++ integer_to_list(erlang:system_time(nanosecond))),
+    application:set_env(kanpan, dir, Dir),
+    Op = kanpan_config:mint(),
+    ?assertEqual([], kanpan_config:devices()),
+    ?assertEqual(error, kanpan_config:paired(~"ABCDEFGH", 0)),
+    ?assertMatch({error, _}, kanpan_config:pair(~"-phone")),
+    ?assertMatch({error, _}, kanpan_config:pair(~"Phone")),
+    ?assertMatch({error, _}, kanpan_config:pair(~"../x")),
+    {ok, Code} = kanpan_config:pair(~"phone"),
+    ?assertEqual(8, byte_size(Code)),
+    {ok, Pending} = file:read_file(filename:join(Dir, "pairing.json")),
+    ?assertEqual(nomatch, binary:match(Pending, Code)),
+    Now = erlang:system_time(second),
+    ?assertEqual(error, kanpan_config:paired(Code, Now + 601)),
+    ?assertEqual(error, kanpan_config:paired(Code, Now)),
+    {ok, Code2} = kanpan_config:pair(~"phone"),
+    ?assertEqual(error, kanpan_config:paired(~"WRONGONE", Now)),
+    <<A:4/binary, B:4/binary>> = Code2,
+    {ok, ~"phone", Token} = kanpan_config:paired(<<A/binary, " - ", B/binary>>, Now),
+    ?assertEqual(error, kanpan_config:paired(Code2, Now)),
+    ?assertEqual([~"phone"], kanpan_config:devices()),
+    ?assertEqual({ok, ~"phone"}, kanpan_config:device(Token)),
+    ?assertEqual(none, kanpan_config:device(Op)),
+    ?assertEqual({ok, operator}, kanpan_config:check(Token, [operator, agent])),
+    ?assertEqual(error, kanpan_config:check(Token, [agent])),
+    ?assertEqual({ok, operator}, kanpan_config:check(Op, [operator])),
+    {ok, Stored} = file:read_file(filename:join([Dir, "devices", "phone.sha256"])),
+    ?assertEqual(nomatch, binary:match(Stored, Token)),
+    {ok, Code3} = kanpan_config:pair(~"tablet"),
+    [?assertEqual(error, kanpan_config:paired(~"WRONGONE", Now)) || _ <- lists:seq(1, 5)],
+    ?assertEqual(error, kanpan_config:paired(Code3, Now)),
+    ?assertMatch({error, _}, kanpan_config:unlink(~"tablet")),
+    ?assertMatch({error, _}, kanpan_config:unlink(~"../operator")),
+    ?assertEqual(ok, kanpan_config:unlink(~"phone")),
+    ?assertEqual(error, kanpan_config:check(Token, [operator])),
+    ?assertEqual({ok, operator}, kanpan_config:check(Op, [operator])),
+    application:unset_env(kanpan, dir).
+
+name_test_() ->
+    [
+        ?_assert(kanpan_config:name(~"phone-2")),
+        ?_assertNot(kanpan_config:name(~"")),
+        ?_assertNot(kanpan_config:name(~"-x")),
+        ?_assertNot(kanpan_config:name(~"a.b")),
+        ?_assertNot(kanpan_config:name(~"A")),
+        ?_assertNot(kanpan_config:name(binary:copy(~"a", 33)))
+    ].

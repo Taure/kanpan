@@ -444,8 +444,11 @@ new_card(In, Act, #{state := S} = D) ->
 
 opened(#{id := Id} = Card, D) ->
     case append(#{~"type" => ~"card.opened", ~"card" => kanpan_card:fields(Card)}, D) of
-        {ok, D1} -> {reply, current(Id, D1), D1};
-        {error, _} = E -> {reply, E, D}
+        {ok, #{state := S1} = D1} ->
+            kanpan_push:opened(length(kanpan_state:open(S1))),
+            {reply, current(Id, D1), D1};
+        {error, _} = E ->
+            {reply, E, D}
     end.
 
 simple(Id, Status, Type, #{state := S} = D) ->

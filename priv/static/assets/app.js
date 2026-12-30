@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const HOLD_MS = 800;
-  const state = { token: null, version: 0, data: null, tab: "deck", noteOpen: false, sayOpen: {} };
+  const state = { token: null, version: 0, data: null, tab: "deck", noteOpen: false, sayOpen: {}, push: false };
 
   // Token: given once in the fragment (never sent to the server), kept in this browser.
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -89,9 +89,13 @@
     notify(s.deck.cards);
   }
 
-  // Notifications: a new card while this tab is hidden, if the operator asked for them.
+  // Notifications. Where the browser has Web Push the deck pushes to this device even with no tab
+  // open (on an iPhone, once kanpan is on the home screen); a push carries only a count. Elsewhere
+  // a new card while this tab is hidden shows a notification from the page.
   const seen = new Set();
   let primed = false;
+  const canPush = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window;
+  const worker = canPush ? navigator.serviceWorker.register("/sw.js") : null;
 
   function notifying() {
     return "Notification" in window && Notification.permission === "granted" && localStorage.getItem("kanpan.notify") === "on";
@@ -101,7 +105,7 @@
     const fresh = cards.filter((c) => !seen.has(c.id));
     cards.forEach((c) => seen.add(c.id));
     if (!primed) { primed = true; return; }
-    if (!document.hidden || !notifying()) return;
+    if (!document.hidden || !notifying() || state.push) return;
     fresh.forEach((c) => {
       // The title is an agent's words: keep it off the lock screen and out of the OS history.
       const body = c.risk === "high" ? "A card that needs a hold to confirm waits" : "A card waits";
@@ -110,23 +114,78 @@
     });
   }
 
-  function bell() {
+  function bytes(b64) {
+    const bin = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  }
+
+  async function pushing() {
+    const reg = await worker;
+    return !!(await reg.pushManager.getSubscription());
+  }
+
+  async function pushOn() {
+    if ((await Notification.requestPermission()) !== "granted") throw new Error("The browser blocks notifications for this page");
+    const reg = await worker;
+    const { key } = await api("GET", "/api/push/key");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
+    await api("POST", "/api/push", sub.toJSON());
+  }
+
+  async function pushOff() {
+    const reg = await worker;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await api("DELETE", "/api/push", { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe();
+  }
+
+  async function bell() {
     const b = $("bell");
     if (!("Notification" in window) || !window.isSecureContext) return;
     b.classList.remove("hidden");
-    b.classList.toggle("on", notifying());
+    state.push = canPush ? await pushing().catch(() => false) : false;
+    const on = () => state.push || (!canPush && notifying());
+    b.classList.toggle("on", on());
     b.addEventListener("click", async () => {
-      if (notifying()) {
-        localStorage.setItem("kanpan.notify", "off");
-      } else if ((await Notification.requestPermission()) === "granted") {
-        localStorage.setItem("kanpan.notify", "on");
-      } else {
-        toast("The browser blocks notifications for this page");
+      try {
+        if (canPush && state.push) {
+          await pushOff();
+          state.push = false;
+        } else if (canPush) {
+          await pushOn();
+          state.push = true;
+          toast("This device gets a push when a card opens");
+        } else if (notifying()) {
+          localStorage.setItem("kanpan.notify", "off");
+        } else if ((await Notification.requestPermission()) === "granted") {
+          localStorage.setItem("kanpan.notify", "on");
+        } else {
+          toast("The browser blocks notifications for this page");
+        }
+      } catch (err) {
+        toast(err.message);
       }
-      b.classList.toggle("on", notifying());
+      b.classList.toggle("on", on());
     });
   }
-  bell();
+  if (state.token) bell();
+
+  // Pairing, on the remote address: a code from `kanpan pair NAME` for this device's own token.
+  async function pair(e) {
+    e.preventDefault();
+    const code = new FormData(e.target).get("code");
+    try {
+      const res = await fetch("/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
+      let json = {};
+      try { json = await res.json(); } catch (_) { /* empty body */ }
+      if (!res.ok) throw new Error(json.error || res.statusText);
+      localStorage.setItem("kanpan.token", json.token);
+      location.reload();
+    } catch (err) {
+      $("pair-msg").textContent = err.message;
+    }
+  }
 
   function render() {
     const { deck, fleet } = state.data;
@@ -433,5 +492,11 @@
   }
 
   if (state.token) loop();
-  else showTab("nologin");
+  else {
+    showTab("nologin");
+    if (location.protocol === "https:") {
+      $("pair-form").classList.remove("hidden");
+      $("pair-form").addEventListener("submit", pair);
+    }
+  }
 })();

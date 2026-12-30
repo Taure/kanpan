@@ -3,17 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0d1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="kanpan">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>kanpan</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan<button id="bell" class="bell hidden" type="button" title="Notify me of new cards when this tab is hidden">notify</button></div>
+  <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan<button id="bell" class="bell hidden" type="button" title="Notify me of new cards">notify</button></div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
     <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
@@ -58,6 +62,13 @@
       <h2>No token</h2>
       <p>Open the deck with the link that <code>kanpan link</code> prints. The token stays in this browser and never travels in a URL the server sees.</p>
     </div>
+    <form id="pair-form" class="panel hidden" autocomplete="off">
+      <h2>Pair this device</h2>
+      <p>Run <code>kanpan pair NAME</code> on the computer and enter the code it prints.</p>
+      <label>Code <input name="code" required maxlength="9" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH"></label>
+      <button type="submit" class="primary">Pair</button>
+      <span class="hint" id="pair-msg"></span>
+    </form>
   </section>
 </main>
 

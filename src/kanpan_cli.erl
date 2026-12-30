@@ -9,6 +9,10 @@ from kanpan's directory (`KANPAN_DIR`, default the user data dir).
 with the token in the URL fragment, which a browser never sends to the
 server. The old link stops working.
 
+`kanpan pair NAME` pairs a phone: it prints the remote URL from
+`remote.json` and a code that the phone enters there within ten minutes.
+`kanpan devices` lists the paired devices, `kanpan unlink NAME` forgets one.
+
 Exit status: 0 on an answer or success, 2 when the card was dismissed or
 withdrawn, 3 when a wait ran out, 1 on any error.
 """.
@@ -24,6 +28,9 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan charter --session N PURPOSE\n"
     "       kanpan fleet\n"
     "       kanpan link\n"
+    "       kanpan pair NAME\n"
+    "       kanpan devices\n"
+    "       kanpan unlink NAME\n"
 ).
 
 -spec main([string()]) -> no_return().
@@ -39,7 +46,7 @@ main(Args) ->
     end.
 
 -doc "The command the words ask for, or `usage`.".
--spec parse([binary()]) -> {ok, tuple() | fleet | link} | usage.
+-spec parse([binary()]) -> {ok, tuple() | fleet | link | devices} | usage.
 parse([~"ask" | Rest]) ->
     case flags(Rest, #{options => []}) of
         {Opts, [Title | Tail]} -> {ok, {ask, Opts#{title => join([Title | Tail])}}};
@@ -74,6 +81,12 @@ parse([~"fleet"]) ->
     {ok, fleet};
 parse([~"link"]) ->
     {ok, link};
+parse([~"pair", Name]) ->
+    {ok, {pair, Name}};
+parse([~"devices"]) ->
+    {ok, devices};
+parse([~"unlink", Name]) ->
+    {ok, {unlink, Name}};
 parse(_) ->
     usage.
 
@@ -188,7 +201,39 @@ run(fleet) ->
 run(link) ->
     _ = dir(),
     say([url(), ~"/#t=", kanpan_config:mint(), $\n]),
-    0.
+    0;
+run({pair, Name}) ->
+    _ = dir(),
+    case kanpan_remote:url() of
+        {ok, Url} ->
+            case kanpan_config:pair(Name) of
+                {ok, <<A:4/binary, B:4/binary>>} ->
+                    say([
+                        ~"On the phone, open ",
+                        Url,
+                        ~" and enter ",
+                        A,
+                        $-,
+                        B,
+                        ~" within ten minutes.\n"
+                    ]),
+                    0;
+                {error, E} ->
+                    fail(E)
+            end;
+        {error, E} ->
+            fail(E)
+    end;
+run(devices) ->
+    _ = dir(),
+    [say([D, $\n]) || D <- kanpan_config:devices()],
+    0;
+run({unlink, Name}) ->
+    _ = dir(),
+    case kanpan_config:unlink(Name) of
+        ok -> 0;
+        {error, E} -> fail(E)
+    end.
 
 line(#{~"id" := Id, ~"state" := State, ~"title" := Title} = S) ->
     Purpose =

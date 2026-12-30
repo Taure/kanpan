@@ -24,6 +24,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **A reaper that only asks.** A session idle beyond its limit, or one with no
   recorded purpose, gets a card: Retire, Keep a day, Keep a week. Nothing is
   closed without a pick.
+- **On a phone.** Over a mesh such as NetBird, the deck installs to a
+  phone's home screen and pushes "2 cards wait" when a card opens. The push
+  is end-to-end encrypted and holds no agent text.
 - **A journal.** Every change is an event in an append-only file, synced
   before the state moves. A restart replays to the same deck, rearms the
   grace timers and runs any pick that never reported.
@@ -43,6 +46,28 @@ Open the deck with a fresh link (it replaces the previous one):
 
 The deck listens on 127.0.0.1:4070. State lives in `~/.local/share/kanpan`.
 
+## On a phone
+
+The phone reaches the deck over a mesh (NetBird, Tailscale), never the
+internet. You need the machine's mesh address, a DNS name for it, and a
+certificate for that name (an ACME DNS-01 challenge works, since nothing
+has to be reachable from outside). Put them in `remote.json` in kanpan's
+directory:
+
+    {"ip": "100.82.239.217", "port": 4443, "host": "kanpan.example.com",
+     "cert": "/home/you/.lego/certificates/kanpan.example.com.crt",
+     "key": "/home/you/.lego/certificates/kanpan.example.com.key"}
+
+The key file must not be readable by others. kanpan starts the listener
+once the address is up, checking every 30 seconds. Then pair the phone:
+
+    kanpan pair phone
+
+Open the printed URL on the phone, enter the code, add the page to the home
+screen, open it from there and tap **notify**. `kanpan devices` lists paired
+devices, and `kanpan unlink phone` cuts one off. See
+[ADR 0005](docs/adr/0005-the-deck-on-a-phone.md).
+
 ## For agents
 
     kanpan ask --from 57 --option Yes --option No --wait 3600 "Merge the PR?"
@@ -57,7 +82,8 @@ See [docs/agents.md](docs/agents.md). The HTTP API is in
 Read [ADR 0002](docs/adr/0002-two-tokens-one-user.md) before trusting the
 split between operator and agent: agents run as the operator's user, so the
 split holds only when agents are sandboxed away from kanpan's directory and
-the shikisha socket.
+the shikisha socket. [ADR 0005](docs/adr/0005-the-deck-on-a-phone.md) covers
+the phone: the mesh, pairing and what a push carries.
 
 ## Development
 

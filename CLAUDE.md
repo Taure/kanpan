@@ -27,9 +27,14 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   `GET /api/stats`, read when the Log tab opens, never on the live loop.
 - `kanpan_feed`: a counter screens long-poll on; they read the whole state
   again when it moves.
-- `kanpan_config`: the directory, tokens, spawn roots, port, idle limit.
+- `kanpan_config`: the directory, tokens, device tokens and pairing codes,
+  spawn roots, port, idle limit.
 - `kanpan_auth`: Nova security callbacks: Host, content type, Origin,
-  bearer token and role.
+  bearer token and role; stricter on the remote listener.
+- `kanpan_remote`: the TLS listener on the mesh address from `remote.json`,
+  and the pairing codes, one at a time.
+- `kanpan_push`: Web Push subscriptions and the push when a card opens.
+- `kanpan_webpush`: pure. RFC 8291 encryption and the RFC 8292 VAPID header.
 - `kanpan_api`: the HTTP API. What an agent may do is decided here by role.
 - `kanpan_cli`: the `kanpan` escript.
 - `priv/static`: the screen. Plain JS, no build step, nothing from a CDN.
@@ -56,7 +61,12 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   with a test, and an unknown one changes nothing.
 - Text reaches the DOM only through `textContent`. No `innerHTML`.
 - The operator token is never written to disk in the clear; only its
-  SHA-256. `kanpan link` makes a new one.
+  SHA-256. `kanpan link` makes a new one. The same holds for device tokens
+  and pairing codes.
+- A push carries a count, never agent text. Push subscriptions go only to
+  the browser push services in `kanpan_push`; keep `allowed_test_` passing.
+- The remote listener binds only an address in 100.64.0.0/10, serves TLS
+  only, and takes no agent token.
 
 ## Checks
 

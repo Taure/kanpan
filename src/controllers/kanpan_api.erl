@@ -4,11 +4,28 @@ The HTTP API. Every route is behind `kanpan_auth`; what a route lets an
 agent do is decided here from the role of its token. An agent can ask, read
 a card and wait for it, read the fleet, record a charter, and propose a
 spawn or a retirement. Picking a card, acting on the fleet directly and the
-screen's own reads are the operator's.
+screen's own reads are the operator's, as are the push subscriptions.
+
+`POST /pair` takes no token: it trades a pairing code for a device token,
+on the remote listener only.
 """.
 
 -export([
-    state/1, wait/1, stats/1, ask/1, card/1, act/1, fleet/1, new/1, retire/1, send/1, charter/1
+    state/1,
+    wait/1,
+    stats/1,
+    ask/1,
+    card/1,
+    act/1,
+    fleet/1,
+    new/1,
+    retire/1,
+    send/1,
+    charter/1,
+    push_key/1,
+    push/1,
+    push_test/1,
+    pair/1
 ]).
 
 -define(MAX_BODY, 65536).
@@ -129,6 +146,42 @@ charter(#{bindings := #{~"id" := Sid}} = Req) ->
     session(Sid, fun(N) ->
         with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body, role(Req))) end)
     end).
+
+-spec push_key(cowboy_req:req()) -> tuple().
+push_key(Req) ->
+    operator(Req, fun() -> {json, 200, #{}, #{key => kanpan_push:key()}} end).
+
+-spec push(cowboy_req:req()) -> tuple().
+push(#{method := ~"DELETE"} = Req) ->
+    operator(Req, fun() ->
+        with_body(Req, fun
+            (#{~"endpoint" := E}) when is_binary(E) -> done(kanpan_push:unsubscribe(E));
+            (_) -> fail(400, ~"an endpoint is needed")
+        end)
+    end);
+push(Req) ->
+    operator(Req, fun() ->
+        with_body(Req, fun(Body) -> done(kanpan_push:subscribe(device(Req), Body)) end)
+    end).
+
+-spec push_test(cowboy_req:req()) -> tuple().
+push_test(Req) ->
+    operator(Req, fun() -> done(kanpan_push:test()) end).
+
+-spec pair(cowboy_req:req()) -> tuple().
+pair(Req) ->
+    with_body(Req, fun
+        (#{~"code" := Code}) when is_binary(Code), byte_size(Code) =< 32 ->
+            case kanpan_remote:pair(Code) of
+                {ok, Name, Token} -> {json, 200, #{}, #{device => Name, token => Token}};
+                error -> fail(403, ~"that code is wrong, used or old")
+            end;
+        (_) ->
+            fail(400, ~"a code is needed")
+    end).
+
+device(#{auth_data := #{device := D}}) when is_binary(D) -> D;
+device(_) -> none.
 
 operator(Req, Then) ->
     case role(Req) of
