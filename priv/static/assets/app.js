@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const HOLD_MS = 800;
-  const state = { token: null, version: 0, data: null, tab: "deck", noteOpen: false, sayOpen: {}, push: false };
+  const state = { token: null, version: 0, data: null, tab: "deck", noteOpen: false, sayOpen: {}, open: {}, push: false };
 
   // Token: given once in the fragment (never sent to the server), kept in this browser.
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -107,6 +107,7 @@
     const fresh = cards.filter((c) => !seen.has(c.id));
     cards.forEach((c) => seen.add(c.id));
     if (!primed) { primed = true; return; }
+    if (fresh.length && !document.hidden) buzz([18, 60, 18]);
     if (!document.hidden || !notifying() || state.push) return;
     fresh.forEach((c) => {
       // The title is an agent's words: keep it off the lock screen and out of the OS history.
@@ -192,9 +193,10 @@
   function render() {
     const { deck, fleet } = state.data;
     const cards = deck.cards;
-    $("n-cards").textContent = cards.length ? String(cards.length) : "";
+    count("n-cards", cards.length ? String(cards.length) : "");
     const active = fleet.sessions.filter((s) => s.state !== "idle").length;
-    $("n-fleet").textContent = fleet.sessions.length ? active + "/" + fleet.sessions.length : "";
+    count("n-fleet", fleet.sessions.length ? active + "/" + fleet.sessions.length : "");
+    renderPulse(fleet.sessions, cards);
     document.title = cards.length ? "(" + cards.length + ") kanpan" : "kanpan";
     renderDeck(cards);
     renderFleet(fleet, deck.charters);
@@ -203,7 +205,59 @@
     renderLog(deck.recent);
   }
 
+  // A count that changed gives a small bump, so the eye finds it.
+  function count(id, text) {
+    const e = $(id);
+    if (e.textContent === text) return;
+    e.textContent = text;
+    e.classList.remove("bump");
+    if (text) { void e.offsetWidth; e.classList.add("bump"); }
+  }
+
+  function buzz(ms) {
+    if (navigator.vibrate) navigator.vibrate(ms);
+  }
+
+  // The fleet strip: one dot per session. Working breathes, waiting on the
+  // operator glows, idle is quiet. A dot opens its session on the Fleet tab.
+  function renderPulse(sessions, cards) {
+    const strip = $("pulse");
+    const asking = new Set(cards.map((c) => c.from).filter(Boolean));
+    const shown = sessions.slice().sort((a, b) => a.id - b.id).slice(0, 40);
+    const dots = shown.map((s) => {
+      const waits = asking.has(String(s.id)) || s.request || s.state === "waiting";
+      const kind = waits ? "waits" : s.state === "dead" ? "dead" : s.state === "idle" ? "idle" : "working";
+      const label = "#" + s.id + " " + (s.title || s.agent) + ": " + (waits ? "waits on you" : s.state);
+      return el("button", { type: "button", class: kind, title: label, "aria-label": label,
+        onclick: () => focusSession(s.id) });
+    });
+    if (sessions.length > shown.length) dots.push(el("span", { class: "more" }, "+" + (sessions.length - shown.length)));
+    strip.replaceChildren(...dots);
+  }
+
+  function focusSession(id) {
+    showTab("fleet");
+    const box = $("s-" + id);
+    if (!box) return;
+    state.open[id] = true;
+    box.classList.add("open");
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    box.classList.remove("flash");
+    void box.offsetWidth;
+    box.classList.add("flash");
+  }
+
+  function live(ms) {
+    return el("time", { "data-at": String(ms) }, ago(ms));
+  }
+
+  setInterval(() => document.querySelectorAll("time[data-at]").forEach((t) => {
+    t.textContent = ago(Number(t.dataset.at));
+  }), 15000);
+
   // Deck
+
+  let shownTop = null;
 
   function renderDeck(cards) {
     const top = $("top");
@@ -215,7 +269,10 @@
       return;
     }
     const first = cards.find((c) => c.status === "pending") || cards[0];
-    top.append(card(first));
+    const view = card(first);
+    if (shownTop !== null && shownTop !== first.id) view.classList.add("arrive");
+    shownTop = first.id;
+    top.append(view);
     const rest = cards.filter((c) => c.id !== first.id);
     if (rest.length) {
       queue.append(el("h2", {}, rest.length + " more"));
@@ -234,7 +291,7 @@
       c.from ? el("span", { class: "chip" }, "from " + c.from) : null,
       c.act && c.act.do === "reply" ? el("span", { class: "chip" }, "answer goes to #" + c.act.session) : null,
       c.risk === "high" ? el("span", { class: "chip risk" }, "hold to confirm") : null,
-      el("span", {}, ago(c.created)));
+      live(c.created));
     const root = el("article", { class: "card" + (c.risk === "high" ? " high" : ""), "data-id": c.id },
       meta, el("h3", {}, c.title),
       c.body ? el("div", { class: "body" }, c.body) : null,
@@ -296,7 +353,7 @@
     const start = (e) => {
       e.preventDefault();
       button.classList.add("holding");
-      timer = setTimeout(() => { timer = null; button.classList.remove("holding"); done(); }, HOLD_MS);
+      timer = setTimeout(() => { timer = null; button.classList.remove("holding"); buzz(25); done(); }, HOLD_MS);
     };
     const stop = () => {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -329,19 +386,29 @@
 
   async function pick(c, choice) {
     const note = $("note") ? $("note").value : "";
+    const shown = document.querySelector('article.card[data-id="' + CSS.escape(c.id) + '"]');
+    if (shown) shown.classList.add("leave");
     try {
       await api("POST", "/api/cards/" + encodeURIComponent(c.id) + "/pick", { choice, note });
       state.noteOpen = false;
       await refresh();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (shown) shown.classList.remove("leave");
+      toast(e.message);
+    }
   }
 
   async function act(c, action) {
+    const shown = action === "undo" ? null : document.querySelector('article.card[data-id="' + CSS.escape(c.id) + '"]');
+    if (shown) shown.classList.add("leave");
     try {
       await api("POST", "/api/cards/" + encodeURIComponent(c.id) + "/" + encodeURIComponent(action), {});
       if (action === "undo") toast("Undone");
       await refresh();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (shown) shown.classList.remove("leave");
+      toast(e.message);
+    }
   }
 
   document.addEventListener("keydown", (e) => {
@@ -389,7 +456,7 @@
 
   function session(s) {
     const c = s.charter;
-    const box = el("div", { class: "session" },
+    const box = el("div", { class: "session", id: "s-" + s.id },
       el("div", { class: "head" },
         el("span", { class: "id" }, "#" + s.id),
         el("span", { class: "title" }, s.title || "(untitled)"),
@@ -405,6 +472,11 @@
     say.addEventListener("keydown", (e) => { if (e.key === "Enter") send(s, say); });
     const retire = el("button", { class: "danger" }, el("span", { class: "fill" }), el("span", {}, "Hold to retire"));
     hold(retire, () => retireNow(s));
+    box.querySelector(".head").addEventListener("click", () => {
+      state.open[s.id] = !state.open[s.id];
+      box.classList.toggle("open", !!state.open[s.id]);
+    });
+    if (state.open[s.id]) box.classList.add("open");
     box.append(el("div", { class: "acts" },
       el("button", { onclick: () => { state.sayOpen[s.id] = !state.sayOpen[s.id]; sayRow.classList.toggle("hidden"); if (state.sayOpen[s.id]) say.focus(); } }, "Message"),
       el("button", { onclick: () => startTalk(s.id) }, "Talk"),
@@ -549,12 +621,16 @@
         el("span", { class: "chip" }, t.status));
       renderWork(t);
       const box = $("talk-messages");
+      const seenUpTo = talk.seen === id ? talk.upTo : Infinity;
       box.replaceChildren(...t.messages.map((m) =>
-        el("div", { class: "msg " + (m.from === "operator" ? "mine" : "theirs") },
-          el("div", { class: "by" }, who(m.from) + " · " + ago(m.at) +
-            (m.from === "operator" && t.to ? " · " + (m.delivery || "sending") : "")),
+        el("div", { class: "msg " + (m.from === "operator" ? "mine" : "theirs") + (m.n > seenUpTo ? " new" : "") },
+          el("div", { class: "by" }, who(m.from) + " · ", live(m.at),
+            m.from === "operator" && t.to ? " · " + (m.delivery || "sending") : ""),
           el("div", { class: "text" }, m.text))));
+      talk.seen = id;
+      talk.upTo = t.messages.length ? t.messages[t.messages.length - 1].n : 0;
       box.scrollTop = box.scrollHeight;
+      if (matchMedia("(max-width: 720px)").matches) window.scrollTo({ top: document.body.scrollHeight });
       const open = t.status === "open";
       $("talk-form").classList.toggle("hidden", !open);
       if (t.read < t.count) await api("POST", "/api/threads/" + encodeURIComponent(id) + "/read", { n: t.count });
