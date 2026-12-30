@@ -344,6 +344,7 @@ flush_ticks() ->
     end.
 
 read(#{ticks := Ticks, flows := OldFlows} = D) ->
+    Before = kanpan_deck:charters(),
     Flows =
         case Ticks rem ?FLOWS_EVERY of
             0 -> kanpan_shikisha:flows();
@@ -355,7 +356,7 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
             Changed =
                 Sessions =/= maps:get(sessions, D) orelse Fs =/= OldFlows orelse
                     maps:get(error, D) =/= undefined,
-            D2 = sync(Sessions, Fs, D1#{sessions := Sessions, flows := Fs}),
+            D2 = sync(Sessions, Fs, Before, D1#{sessions := Sessions, flows := Fs}),
             Changed andalso kanpan_feed:bump(),
             D2;
         {{error, Reason}, _} ->
@@ -369,7 +370,9 @@ failed(Reason, #{error := Old} = D) ->
     Old =/= Reason andalso kanpan_feed:bump(),
     D#{error := Reason}.
 
-sync(Sessions, Flows, #{asked := Asked} = D) ->
+%% A charter is retired only if it was there before `ls` ran: a session
+%% spawned while `ls` ran is missing from it and is not gone.
+sync(Sessions, Flows, Before, #{asked := Asked} = D) ->
     Now = ms(),
     Seen = seen(Sessions, maps:get(seen, D), Now),
     Charters = kanpan_deck:charters(),
@@ -381,7 +384,7 @@ sync(Sessions, Flows, #{asked := Asked} = D) ->
     Live = #{N => true || #{id := N} <- Sessions},
     [
         kanpan_deck:record(#{~"type" => ~"agent.retired", ~"session" => N})
-     || N := _ <- Charters, not is_map_key(N, Live)
+     || N := _ <- Before, not is_map_key(N, Live)
     ],
     D#{seen := Seen, asked := Keys}.
 
