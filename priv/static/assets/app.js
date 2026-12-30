@@ -61,6 +61,7 @@
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name || (name === "nologin" && t.id === "nologin")));
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
     if (name === "log") { loadStats(); loadDevices(); }
+    if (name === "done") loadBrief();
   }
 
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -494,6 +495,86 @@
       msg.textContent = err.message;
     }
   });
+
+  // What got done. The last look is when this tab was last opened in this
+  // browser; it stays put until the page is loaded again.
+  const DAY = 86400000;
+  const brief = { span: "look", look: null };
+  document.querySelectorAll(".spans button").forEach((b) => b.addEventListener("click", () => {
+    brief.span = b.dataset.since;
+    document.querySelectorAll(".spans button").forEach((x) => x.classList.toggle("on", x === b));
+    loadBrief();
+  }));
+
+  function briefSince() {
+    if (brief.look === null) {
+      const stored = Number(localStorage.getItem("kanpan.looked"));
+      brief.look = stored > 0 ? stored : Date.now() - DAY;
+      localStorage.setItem("kanpan.looked", String(Date.now()));
+    }
+    if (brief.span === "day") return Date.now() - DAY;
+    if (brief.span === "week") return Date.now() - 7 * DAY;
+    return brief.look;
+  }
+
+  const WHAT = {
+    started: "started",
+    shipped: "opened a pull request",
+    timed: "will merge unless held",
+    held: "held for you",
+  };
+
+  function ended(i) {
+    if (i.reason === "merged") return i.order ? "merged by order" : "merged";
+    if (i.state === "rejected") return "rejected" + (i.reason ? ": " + i.reason : "");
+    return "failed" + (i.reason ? ": " + i.reason : "");
+  }
+
+  function prLink(pr) {
+    if (typeof pr !== "string" || !pr.startsWith("https://github.com/")) return null;
+    const a = el("a", { target: "_blank", rel: "noopener noreferrer" }, pr.replace("https://github.com/", ""));
+    a.href = pr;
+    return a;
+  }
+
+  async function loadBrief() {
+    const since = briefSince();
+    const counts = $("done-counts");
+    const items = $("done-items");
+    $("done-since").textContent = "Since " + ago(since);
+    try {
+      const b = await api("GET", "/api/brief?since=" + Math.floor(since));
+      const c = b.counts;
+      const tally = [
+        [c.merged, "merged", c.by_order ? c.by_order + " by order" : null],
+        [c.shipped, "PRs opened"],
+        [c.started, "started"],
+        [c.held, "held"],
+        [c.rejected, "rejected"],
+        [c.failed, "failed"],
+      ];
+      counts.replaceChildren(...tally.map(([n, label, note]) =>
+        el("div", { class: "tally" + (n ? "" : " zero") },
+          el("span", { class: "n" }, n), el("span", {}, label), note ? el("span", { class: "hint" }, note) : null)));
+      if (!b.items.length) { items.replaceChildren(el("p", { class: "hint" }, "Nothing moved.")); return; }
+      items.replaceChildren(...b.items.map((i) => {
+        const text = i.what === "ended" ? ended(i) : WHAT[i.what] || i.what;
+        const repo = typeof i.dir === "string" ? i.dir.split("/").filter(Boolean).pop() : "";
+        return el("div", { class: "done-item " + (i.what === "ended" ? (i.reason === "merged" ? "good" : "bad") : "") },
+          el("div", { class: "meta" },
+            el("span", { class: "chip" }, "flow " + i.flow),
+            repo ? el("span", { class: "chip" }, repo) : null,
+            i.kind ? el("span", { class: "chip kind" }, i.kind) : null,
+            i.order ? el("span", { class: "chip" }, "order " + i.order) : null,
+            el("span", {}, ago(i.at))),
+          el("div", {}, text),
+          prLink(i.pr));
+      }));
+    } catch (err) {
+      counts.replaceChildren();
+      items.replaceChildren(el("p", { class: "hint" }, err.message));
+    }
+  }
 
   async function loadStats() {
     const box = $("stats");

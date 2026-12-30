@@ -38,6 +38,8 @@ when the operator said to keep it.
 -define(IDLE_MAX, 2592000).
 
 -define(KEEP, 200).
+%% Two weeks of what flows did, kept through compaction for the brief.
+-define(BRIEF_MS, 1209600000).
 
 -define(RUNNING, ~"running").
 
@@ -98,6 +100,8 @@ apply(#{~"type" := ~"agent.kept", ~"session" := N, ~"until" := U}, #{charters :=
     S#{charters := Cs#{N => Charter#{until := U}}};
 apply(#{~"type" := ~"agent.retired", ~"session" := N}, #{charters := Cs} = S) when is_integer(N) ->
     S#{charters := maps:remove(N, Cs)};
+apply(#{~"type" := <<"flow.", _/binary>>}, S) ->
+    S;
 apply(_, S) ->
     S.
 
@@ -109,7 +113,15 @@ was last retired. Replaying them gives `State` again.
 -spec essential([event()], state()) -> [event()].
 essential(Events, #{cards := Cards, charters := Charters}) ->
     Since = #{N => Seq || #{~"type" := ~"agent.retired", ~"session" := N, ~"seq" := Seq} <- Events},
-    [E || E <- Events, shapes(E, Cards, Charters, Since)].
+    Last = lists:max([0 | [At || #{~"at" := At} <- Events, is_integer(At)]]),
+    [E || E <- Events, shapes(E, Cards, Charters, Since) orelse recent(E, Last)].
+
+%% What flows did in the two weeks before the journal's last event stays
+%% for the brief, though it shapes nothing.
+recent(#{~"type" := <<"flow.", _/binary>>, ~"at" := At}, Last) when is_integer(At) ->
+    At >= Last - ?BRIEF_MS;
+recent(_, _) ->
+    false.
 
 shapes(#{~"type" := <<"card.", _/binary>>, ~"card" := #{~"id" := Id}}, Cards, _, _) ->
     is_map_key(Id, Cards);

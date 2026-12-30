@@ -26,6 +26,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **A reaper that only asks.** A session idle beyond its limit, or one with no
   recorded purpose, gets a card: Retire, Keep a day, Keep a week. Nothing is
   closed without a pick.
+- **What got done.** The Done tab tells what the fleet's flows did since
+  you last looked: started, pull requests opened, merged (and by which
+  standing order), held, rejected, failed.
 - **On a phone.** Over a mesh such as NetBird, the deck installs to a
   phone's home screen and pushes "2 cards wait" when a card opens. The push
   is end-to-end encrypted and holds no agent text.

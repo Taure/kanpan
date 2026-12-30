@@ -134,6 +134,25 @@ essential_test() ->
     ?assertEqual(length(Events) - 15, length(Kept)),
     ?assertMatch({ok, #{purpose := ~"new", until := 7}}, kanpan_state:charter(5, S)).
 
+flows_change_nothing_test() ->
+    S = kanpan_state:new(),
+    [
+        ?assertEqual(S, kanpan_state:apply(#{~"type" => T, ~"flow" => 1}, S))
+     || T <- [~"flow.started", ~"flow.shipped", ~"flow.timed", ~"flow.held", ~"flow.ended"]
+    ].
+
+brief_kept_test() ->
+    Day = 86400000,
+    Last = 30 * Day,
+    Events = [
+        #{~"type" => ~"flow.ended", ~"flow" => 1, ~"at" => Last - 15 * Day, ~"seq" => 1},
+        #{~"type" => ~"flow.ended", ~"flow" => 2, ~"at" => Last - 13 * Day, ~"seq" => 2},
+        #{~"type" => ~"flow.started", ~"flow" => 3, ~"seq" => 3},
+        #{~"type" => ~"card.dismissed", ~"id" => ~"x", ~"at" => Last, ~"seq" => 4}
+    ],
+    Kept = kanpan_state:essential(Events, run(Events)),
+    ?assertEqual([2], [F || #{~"flow" := F} <- Kept]).
+
 -spec numbered([kanpan_state:event()], pos_integer()) -> [kanpan_state:event()].
 numbered([], _) -> [];
 numbered([E | Rest], N) -> [E#{~"seq" => N} | numbered(Rest, N + 1)].

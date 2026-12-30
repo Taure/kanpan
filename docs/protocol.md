@@ -59,6 +59,7 @@ them does the act:
 |---|---|---|---|
 | GET | `/state` | operator | `{"version", "deck", "fleet"}`: the whole state. |
 | GET | `/wait?since=V&ms=M` | operator | Returns `{"version"}` when it passes `V`, or after `M` ms (at most 55 s). Read `/state` again when it moves. |
+| GET | `/brief?since=MS` | operator | What flows did since `MS` (Unix ms, default 0): `{"since", "counts", "items"}`. `counts` has `started`, `shipped`, `merged`, `by_order`, `held`, `rejected`, `failed`; `items` are the newest 200, each with `what` (`started`, `shipped`, `timed`, `held`, `ended`), `at`, `flow`, `kind`, `dir`, and as they apply `pr`, `order`, `state`, `reason`, `until`. |
 
 ## Push and pairing
 
