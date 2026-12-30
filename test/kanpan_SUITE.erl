@@ -316,14 +316,15 @@ lineage(Config) ->
     },
     sessions([~"57\tworking\tauto\t3\t0.10\t/x\t-\t-\tlead\tclaude\tm\t-"]),
     {201, #{~"id" := Id}} = post(agent, "/api/fleet/spawn", Spec#{from => ~"57"}),
-    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Spawn"}),
-    wait_until(fun log/0, fun(Log) ->
-        binary:match(Log, ~"send 57 Spawned session 99") =/= nomatch
-    end),
+    %% The fake's `new` answers 99; a real `ls` lists a session once it is opened.
     sessions([
         ~"57\tworking\tauto\t3\t0.10\t/x\t-\t-\tlead\tclaude\tm\t-",
         ~"99\tworking\tauto\t1\t0.01\t/x\t-\t-\thelper\tclaude\tm\t-"
     ]),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"Spawn"}),
+    wait_until(fun log/0, fun(Log) ->
+        binary:match(Log, ~"send 57 Spawned session 99") =/= nomatch
+    end),
     wait_until(fun() -> element(2, get(agent, "/api/fleet")) end, fun(#{~"sessions" := Ss}) ->
         length(Ss) =:= 2
     end),

@@ -3,7 +3,8 @@
 What a decided card does, run in a process of its own so that a slow
 `shikisha` never holds up the deck. `run/2` reports back to the deck with
 `{acted, Id, Delivery, Events}`: one line on what happened, and the events
-to journal with it, such as the charter of a session it opened.
+to journal with it. A spawn journals the charter itself, before the new
+session gets its first prompt, so it never runs without one.
 
 The options of each kind of act are fixed here, and a choice that is none of
 them does nothing.
@@ -124,25 +125,19 @@ start(#{
         {ok, Real} ->
             case kanpan_shikisha:new(#{agent => Agent, model => Model, dir => Real}) of
                 {ok, N} ->
-                    Id = integer_to_binary(N),
-                    _ = kanpan_shikisha:title(N, Title),
-                    Sent = kanpan_shikisha:send(N, preamble(N, Purpose, Text)),
-                    tell(Parent, <<"Spawned session ", Id/binary, ": ", Title/binary>>),
                     Charter = #{
                         ~"type" => ~"agent.chartered",
                         ~"session" => N,
                         ~"purpose" => Purpose,
                         ~"parent" => Parent
                     },
-                    Delivery =
-                        case Sent of
-                            ok ->
-                                <<"spawned session ", Id/binary>>;
-                            {error, R} ->
-                                <<"spawned session ", Id/binary, ", its first prompt failed: ",
-                                    R/binary>>
-                        end,
-                    {ok, Delivery, [Charter]};
+                    case kanpan_deck:record(Charter) of
+                        ok ->
+                            started(N, Parent, Title, Purpose, Text);
+                        {error, _} ->
+                            _ = kanpan_shikisha:close(N),
+                            {error, ~"could not record the charter; the session was closed"}
+                    end;
                 {error, _} = E ->
                     E
             end
@@ -150,6 +145,18 @@ start(#{
 
 -doc "The first prompt of a session kanpan opens: who it is, its purpose, how to reach the operator, then the task.".
 -spec preamble(pos_integer(), binary(), binary()) -> binary().
+started(N, Parent, Title, Purpose, Text) ->
+    Id = integer_to_binary(N),
+    _ = kanpan_shikisha:title(N, Title),
+    Sent = kanpan_shikisha:send(N, preamble(N, Purpose, Text)),
+    tell(Parent, <<"Spawned session ", Id/binary, ": ", Title/binary>>),
+    case Sent of
+        ok ->
+            {ok, <<"spawned session ", Id/binary>>, []};
+        {error, R} ->
+            {ok, <<"spawned session ", Id/binary, ", its first prompt failed: ", R/binary>>, []}
+    end.
+
 preamble(N, Purpose, Text) ->
     Id = integer_to_binary(N),
     K = [kanpan_config:cli_env(), ~"kanpan"],
