@@ -42,6 +42,7 @@ routes(_Environment) ->
                 {"/devices", fun kanpan_api:devices/1, #{methods => [get, post]}},
                 {"/devices/:name", fun kanpan_api:unlink/1, #{methods => [delete]}},
                 {"/goals", fun kanpan_api:goal/1, #{methods => [post]}},
+                {"/voice", fun kanpan_api:voice/1, #{methods => [get, post]}},
                 {"/fleet", fun kanpan_api:fleet/1, #{methods => [get]}},
                 {"/fleet/spawn", fun kanpan_api:new/1, #{methods => [post]}},
                 {"/fleet/:id/retire", fun kanpan_api:retire/1, #{methods => [post]}},

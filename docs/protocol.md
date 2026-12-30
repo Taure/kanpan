@@ -93,6 +93,8 @@ and the `parent` conductor that started it.
 | GET | `/state` | operator | `{"version", "deck", "fleet"}`: the whole state. |
 | GET | `/wait?since=V&ms=M` | operator | Returns `{"version"}` when it passes `V`, or after `M` ms (at most 55 s). Read `/state` again when it moves. |
 | GET | `/brief?since=MS` | operator | What flows did since `MS` (Unix ms, default 0): `{"since", "counts", "items"}`. `counts` has `started`, `shipped`, `merged`, `by_order`, `held`, `rejected`, `failed`; `items` are the newest 200, each with `what` (`started`, `shipped`, `timed`, `held`, `ended`), `at`, `flow`, `kind`, `dir`, and as they apply `pr`, `order`, `state`, `reason`, `until`. |
+| GET | `/voice` | operator | `{"on"}`: whether `voice.json` sets up speech to text (ADR 0011). |
+| POST | `/voice` | operator | Body: `audio`, a 16 kHz mono 16-bit PCM WAV of at most two minutes, base64 (bodies up to 5 MB here). `{"text"}`, 400 for a refused recording, 503 while another runs. |
 
 ## Push and pairing
 

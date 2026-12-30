@@ -23,6 +23,7 @@ init([]) ->
         #{id => kanpan_fleet, start => {kanpan_fleet, start_link, []}},
         #{id => kanpan_headers_watch, start => {kanpan_headers_watch, start_link, []}},
         #{id => kanpan_push, start => {kanpan_push, start_link, []}},
-        #{id => kanpan_remote, start => {kanpan_remote, start_link, []}}
+        #{id => kanpan_remote, start => {kanpan_remote, start_link, []}},
+        #{id => kanpan_voice, start => {kanpan_voice, start_link, []}}
     ],
     {ok, {Flags, Children}}.

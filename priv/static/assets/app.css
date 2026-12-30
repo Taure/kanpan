@@ -193,6 +193,9 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 .node.goal { cursor: pointer; font-weight: 600; }
 .node.goal .kind { text-transform: uppercase; letter-spacing: 0.06em; }
 
+.mic { margin-top: 6px; background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 0.9rem; cursor: pointer; }
+.mic.on { color: var(--stop); border-color: rgba(248, 81, 73, 0.6); }
+.mic:disabled { color: var(--dim); cursor: default; }
 @media (max-width: 560px) {
   .bar { flex-wrap: wrap; row-gap: 6px; }
   .tabs { width: 100%; justify-content: space-between; }

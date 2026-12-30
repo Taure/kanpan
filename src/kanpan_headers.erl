@@ -51,7 +51,8 @@ headers() ->
         ~"referrer-policy" => ~"no-referrer",
         ~"cache-control" => ~"no-store",
         ~"cross-origin-opener-policy" => ~"same-origin",
-        ~"cross-origin-resource-policy" => ~"same-origin"
+        ~"cross-origin-resource-policy" => ~"same-origin",
+        ~"permissions-policy" => ~"microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
     }.
 
 -spec plugin_info() -> map().

@@ -20,6 +20,7 @@ on the remote listener only.
     act/1,
     open_thread/1,
     goal/1,
+    voice/1,
     thread/1,
     thread_act/1,
     fleet/1,
@@ -38,6 +39,8 @@ on the remote listener only.
 -include_lib("kernel/include/logger.hrl").
 
 -define(MAX_BODY, 65536).
+%% Two minutes of 16 kHz mono 16-bit PCM, as base64, with room for the JSON.
+-define(MAX_VOICE, 5242880).
 
 -spec state(cowboy_req:req()) -> tuple().
 state(Req) ->
@@ -133,6 +136,29 @@ open_thread(Req) ->
 goal(Req) ->
     operator(Req, fun() ->
         with_body(Req, fun(Body) -> thread_reply(kanpan_goal:start(Body), 201) end)
+    end).
+
+-doc "Speech to text on this machine (ADR 0011): whether it is set up, and a recording as text.".
+-spec voice(cowboy_req:req()) -> tuple().
+voice(#{method := ~"GET"} = Req) ->
+    operator(Req, fun() -> {json, 200, #{}, #{on => kanpan_voice:on()}} end);
+voice(Req) ->
+    operator(Req, fun() ->
+        with_body(Req, ?MAX_VOICE, 60000, fun
+            (#{~"audio" := B64}) when is_binary(B64) ->
+                try base64:decode(B64) of
+                    Wav ->
+                        case kanpan_voice:text(Wav) of
+                            {ok, Text} -> {json, 200, #{}, #{text => Text}};
+                            {error, busy} -> fail(503, ~"busy with another recording; try again");
+                            {error, E} -> fail(400, E)
+                        end
+                catch
+                    _:_ -> fail(400, ~"audio must be base64")
+                end;
+            (_) ->
+                fail(400, ~"audio is required")
+        end)
     end).
 
 -spec thread(cowboy_req:req()) -> tuple().
@@ -371,19 +397,42 @@ role(#{auth_data := #{role := Role}}) -> Role;
 role(_) -> agent.
 
 with_body(Req, Then) ->
+    with_body(Req, ?MAX_BODY, 5000, Then).
+
+with_body(Req, Max, Wait, Then) ->
     case cowboy_req:has_body(Req) of
         false ->
             Then(#{});
         true ->
-            case cowboy_req:read_body(Req, #{length => ?MAX_BODY, period => 5000}) of
-                {ok, Bin, _} when byte_size(Bin) =< ?MAX_BODY ->
+            case body(Req, Max, erlang:monotonic_time(millisecond) + Wait, []) of
+                {ok, Bin} ->
                     case kanpan_json:decode(Bin) of
                         {ok, #{} = Body} -> Then(Body);
                         _ -> fail(400, ~"the body must be a JSON object")
                     end;
-                _ ->
-                    fail(413, ~"the body is too large")
+                large ->
+                    fail(413, ~"the body is too large");
+                slow ->
+                    fail(408, ~"the body took too long to arrive")
             end
+    end.
+
+-spec body(cowboy_req:req(), non_neg_integer(), integer(), iodata()) ->
+    {ok, binary()} | large | slow.
+body(Req, Max, Deadline, Acc) ->
+    case Deadline - erlang:monotonic_time(millisecond) of
+        Left when Left > 0 ->
+            {Done, Data, Req1} = cowboy_req:read_body(Req, #{
+                length => Max, period => min(Left, 5000)
+            }),
+            All = [Acc, Data],
+            case {iolist_size(All) =< Max, Done} of
+                {false, _} -> large;
+                {true, ok} -> {ok, iolist_to_binary(All)};
+                {true, more} -> body(Req1, Max, Deadline, All)
+            end;
+        _ ->
+            slow
     end.
 
 session(Sid, Then) ->

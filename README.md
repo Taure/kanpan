@@ -35,6 +35,9 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **The map.** The Map tab shows what is at work, repo by repo: each
   goal with its conductor and the flows it started, the other flows by
   what started them, and the sessions there.
+- **Voice.** A Speak button by the Talk boxes turns speech into text on
+  this machine with whisper.cpp and KB-Whisper; no audio leaves it, and
+  the text waits in the box until you send it.
 - **What got done.** The Done tab tells what the fleet's flows did since
   you last looked: started, pull requests opened, merged (and by which
   standing order), held, rejected, failed.
