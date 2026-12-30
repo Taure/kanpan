@@ -112,7 +112,7 @@ service(_) ->
 -spec init([]) -> {ok, map()}.
 init([]) ->
     {ok, _} = application:ensure_all_started([inets, ssl]),
-    {ok, #{keys => vapid(), subs => load(), open => 0, timer => none, last => -?GAP}}.
+    {ok, #{keys => vapid(), subs => load(), open => 0, timer => none, last => none}}.
 
 -spec handle_call(term(), gen_server:from(), map()) -> {reply, term(), map()}.
 handle_call(key, _From, #{keys := {Public, _}} = S) ->
@@ -131,11 +131,13 @@ handle_call(_, _From, S) ->
     {reply, {error, ~"unknown"}, S}.
 
 -spec handle_cast(term(), map()) -> {noreply, map()}.
-handle_cast({opened, Open}, #{timer := none, last := Last} = S) when is_integer(Last) ->
+%% Monotonic time may start far below zero, so the first push only waits
+%% out the quiet time.
+handle_cast({opened, Open}, #{timer := none, last := Last} = S) ->
     Wait =
-        case Last + ?GAP - erlang:monotonic_time(millisecond) of
-            Left when Left > ?QUIET -> Left;
-            _ -> ?QUIET
+        case Last of
+            L when is_integer(L) -> left(L + ?GAP - erlang:monotonic_time(millisecond));
+            none -> ?QUIET
         end,
     {noreply, S#{open := Open, timer := erlang:send_after(Wait, self(), push)}};
 handle_cast({opened, Open}, S) ->
@@ -145,6 +147,10 @@ handle_cast(test, S) ->
     {noreply, S};
 handle_cast(_, S) ->
     {noreply, S}.
+
+-spec left(integer()) -> pos_integer().
+left(Ms) when Ms > ?QUIET -> Ms;
+left(_) -> ?QUIET.
 
 -spec handle_info(term(), map()) -> {noreply, map()}.
 handle_info(push, #{subs := Subs0, keys := Keys, open := Open} = S) ->
