@@ -105,6 +105,10 @@ textarea, input, select {
 .session .sub { color: var(--dim); font-size: 0.85rem; margin-top: 4px; }
 .session .purpose { font-size: 0.9rem; margin-top: 6px; }
 .session .purpose.none { color: var(--accent); }
+.session .head { cursor: pointer; }
+.session:not(.open) .acts, .session:not(.open) .say, .session:not(.open) .purpose.none { display: none; }
+.session.open { border-color: var(--dim); }
+.tree .session { margin: 6px 0; background: var(--raise); }
 .session .acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .session .acts button { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 0.9rem; cursor: pointer; }
 .session .acts .danger { color: var(--stop); border-color: rgba(248, 81, 73, 0.4); position: relative; overflow: hidden; }
@@ -195,7 +199,10 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 .node .kind { color: var(--accent); font-size: 0.8rem; }
 .node .title { overflow: hidden; text-overflow: ellipsis; }
 .node.goal { cursor: pointer; font-weight: 600; }
-.node.goal .kind { text-transform: uppercase; letter-spacing: 0.06em; }
+.node.ended { opacity: 0.6; }
+.repo.quiet { background: none; }
+.repo .finished { margin-top: 8px; }
+.session.waits { border-color: var(--accent); }
 
 .mic { margin-top: 6px; background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 0.9rem; cursor: pointer; }
 .mic.on { color: var(--stop); border-color: rgba(248, 81, 73, 0.6); }
@@ -251,9 +258,6 @@ button:focus-visible, .opt:focus-visible, a:focus-visible { outline: 2px solid v
   .opt { min-height: 58px; font-size: 1.05rem; }
   .minor button { padding: 10px 14px; }
   #talk-messages { max-height: none; }
-  .session .head { cursor: pointer; }
-  .session:not(.open) .acts, .session:not(.open) .say { display: none; }
-  .session.open { border-color: var(--dim); }
   #talk-form {
     position: sticky; bottom: var(--nav); background: var(--bg);
     padding: 8px 0; border-top: 1px solid var(--line);

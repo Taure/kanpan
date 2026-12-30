@@ -23,7 +23,6 @@
     <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
     <button role="tab" data-tab="talk">Talk <span class="count" id="n-talk"></span></button>
     <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
-    <button role="tab" data-tab="map">Map</button>
     <button role="tab" data-tab="done">Done</button>
     <button role="tab" data-tab="log">Log</button>
   </nav>
@@ -83,9 +82,7 @@
 
   <section id="tab-fleet" class="tab">
     <div id="fleet-error" class="warn hidden"></div>
-    <div id="sessions"></div>
-    <h2>Flows</h2>
-    <div id="flows"></div>
+    <div id="fleet"></div>
     <details id="spawn" class="panel">
       <summary>Spawn an agent</summary>
       <form id="spawn-form" autocomplete="off">
@@ -100,11 +97,6 @@
         <span class="hint" id="spawn-msg"></span>
       </form>
     </details>
-  </section>
-
-  <section id="tab-map" class="tab">
-    <p class="hint">What is at work, repo by repo: each goal with its conductor and the flows it started, the other flows by what started them, and the sessions there.</p>
-    <div id="map"></div>
   </section>
 
   <section id="tab-done" class="tab">

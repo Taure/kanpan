@@ -117,7 +117,7 @@ unlink devices, so unlinking a lost phone ends its access.
 
 | Method | Path | Who | What |
 |---|---|---|---|
-| GET | `/fleet` | both | `{"sessions", "flows", "error", "at"}`. A session has `id`, `state`, `title`, `agent`, `dir`, `charter` (`purpose`, `parent`, `idle`, `until`) and `idle` seconds. |
+| GET | `/fleet` | both | `{"sessions", "flows", "error", "at", "roots"}`. A session has `id`, `state`, `title`, `agent`, `dir`, `charter` (`purpose`, `parent`, `idle`, `until`) and `idle` seconds. A flow has `started`, Unix milliseconds or null. `roots` are the directories spawns may run under. |
 | POST | `/fleet/spawn` | operator | Body: `agent` (claude, vibe, opencode, pi), `model`, `dir` (under the roots), `purpose`, `text`, `title`. Opens a spawn card already picked; 202 `{"card"}`. |
 | POST | `/fleet/spawn` | agent | Same body plus `from`, the agent's own live session id. Opens a spawn card for the operator; 201 with the card. |
 | POST | `/fleet/:id/retire` | operator | Closes the session now. |
