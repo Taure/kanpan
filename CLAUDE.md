@@ -21,6 +21,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   for permission requests, gates and the reaper, spawns and retires.
 - `kanpan_shikisha`: runs the `shikisha` program by full path without a
   shell, bounded and timed, and parses its lines.
+- `kanpan_stats`: pure. What the operator's picks say per card kind, read
+  from the journal: counts, median time to decide, how often the pick was
+  the recommended one or came in under two seconds. Operator-only
+  `GET /api/stats`, read when the Log tab opens, never on the live loop.
 - `kanpan_feed`: a counter screens long-poll on; they read the whole state
   again when it moves.
 - `kanpan_config`: the directory, tokens, spawn roots, port, idle limit.

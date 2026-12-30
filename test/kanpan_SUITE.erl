@@ -5,6 +5,7 @@
 -export([
     ask_pick_await/1,
     undo/1,
+    stats/1,
     guards/1,
     headers/1,
     agent_cannot_pick/1,
@@ -24,6 +25,7 @@ all() ->
     [
         ask_pick_await,
         undo,
+        stats,
         guards,
         headers,
         agent_cannot_pick,
@@ -142,6 +144,33 @@ undo(_Config) ->
     wait_until(fun log/0, fun(Log) ->
         binary:match(Log, ~"send 57 Decision: A") =/= nomatch
     end).
+
+stats(_Config) ->
+    {201, #{~"id" := Id}} = post(agent, "/api/cards", #{
+        title => ~"Counted", options => [~"A", ~"B"], recommend => 1, from => ~"57"
+    }),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"B"}),
+    {200, _} = post(operator, card(Id, "undo"), #{}),
+    {200, _} = post(operator, card(Id, "pick"), #{choice => ~"A"}),
+    wait_until(fun() -> element(2, get(agent, "/api/cards/" ++ binary_to_list(Id))) end, fun(
+        #{~"status" := S}
+    ) ->
+        S =:= ~"decided"
+    end),
+    {403, _} = get(agent, "/api/stats"),
+    {200, #{~"kinds" := Kinds}} = get(operator, "/api/stats"),
+    [
+        #{
+            ~"kind" := ~"question",
+            ~"opened" := 1,
+            ~"decided" := 1,
+            ~"timed" := 1,
+            ~"undone" := 1,
+            ~"recommended" := 1,
+            ~"median_ms" := Median
+        }
+    ] = Kinds,
+    true = is_integer(Median).
 
 guards(_Config) ->
     {401, _} = request(get, "/api/state", [], none),

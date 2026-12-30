@@ -14,7 +14,7 @@ never reported are run again: delivery is at least once.
 
 -export([start_link/0, start_link/1]).
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
--export([card/1, await/2, snapshot/0, record/1, charters/0]).
+-export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -26,6 +26,7 @@ never reported are run again: delivery is at least once.
 
 -type data() :: #{
     journal := kanpan_journal:journal(),
+    path := file:filename_all(),
     state := kanpan_state:state(),
     timers := #{binary() => reference()},
     running := #{reference() => binary()},
@@ -109,6 +110,17 @@ snapshot() ->
         #{} = S -> S
     end.
 
+-doc """
+What the operator's picks say, card kind by card kind (`kanpan_stats`). The
+journal is read in the caller, so a long file never holds up the deck.
+""".
+-spec stats() -> {ok, [map()]} | {error, term()}.
+stats() ->
+    case kanpan_journal:events(call(path)) of
+        {ok, Events} -> {ok, kanpan_stats:kinds(Events)};
+        {error, _} = E -> E
+    end.
+
 -doc "Journal an event that is not about a card, such as a charter.".
 -spec record(map()) -> ok | {error, term()}.
 record(Event) ->
@@ -140,6 +152,7 @@ init(Path) ->
             State = replay(Events, kanpan_state:new()),
             Data0 = #{
                 journal => Journal,
+                path => Path,
                 state => State,
                 timers => #{},
                 running => #{},
@@ -249,6 +262,7 @@ handle_call({pick, Id, Choice, Note}, _From, #{state := S, grace := Grace} = D) 
                         ~"id" => Id,
                         ~"choice" => C,
                         ~"note" => N,
+                        ~"at" => ms(),
                         ~"deliver_at" => At
                     },
                     case append(Event, D) of
@@ -300,6 +314,8 @@ handle_call({await, Id, Limit}, From, #{state := S, waiters := Ws} = D) when
         {error, not_found} ->
             {reply, {error, ~"no such card"}, D}
     end;
+handle_call(path, _From, #{path := Path} = D) ->
+    {reply, Path, D};
 handle_call(snapshot, _From, #{state := S, journal := #{seq := Seq}} = D) ->
     Recent = take(?RECENT, kanpan_state:recent(S)),
     Charters = [C#{session => N} || N := C <- kanpan_state:charters(S)],

@@ -12,7 +12,7 @@ bad line was the last one, cut short by a crash. The directory is 0700 and
 the file 0600.
 """.
 
--export([open/1, append/2, close/1, read/1, rewrite/3]).
+-export([open/1, append/2, close/1, read/1, rewrite/3, events/1]).
 
 -export_type([journal/0]).
 
@@ -114,6 +114,17 @@ synced(File, Data) ->
 close(#{fd := Fd}) ->
     _ = file:close(Fd),
     ok.
+
+-doc "The events of the journal at `Path`, read with the same limits as `open/1`, without opening it for writing.".
+-spec events(file:filename_all()) -> {ok, [kanpan_state:event()]} | {error, term()}.
+events(Path) ->
+    case contents(Path) of
+        {ok, Bin} ->
+            {Events, _} = read(Bin),
+            {ok, Events};
+        {error, _} = E ->
+            E
+    end.
 
 -doc "The events in a journal's bytes, and how many leading bytes hold them.".
 -spec read(binary()) -> {[kanpan_state:event()], non_neg_integer()}.

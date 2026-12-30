@@ -7,7 +7,9 @@ spawn or a retirement. Picking a card, acting on the fleet directly and the
 screen's own reads are the operator's.
 """.
 
--export([state/1, wait/1, ask/1, card/1, act/1, fleet/1, new/1, retire/1, send/1, charter/1]).
+-export([
+    state/1, wait/1, stats/1, ask/1, card/1, act/1, fleet/1, new/1, retire/1, send/1, charter/1
+]).
 
 -define(MAX_BODY, 65536).
 
@@ -27,6 +29,15 @@ wait(Req) ->
         Since = int(qs(~"since", Req), 0),
         Ms = int(qs(~"ms", Req), 25000),
         {json, 200, #{}, #{version => kanpan_feed:wait(Since, Ms)}}
+    end).
+
+-spec stats(cowboy_req:req()) -> tuple().
+stats(Req) ->
+    operator(Req, fun() ->
+        case kanpan_deck:stats() of
+            {ok, Kinds} -> {json, 200, #{}, #{kinds => Kinds}};
+            {error, _} -> fail(500, ~"the journal could not be read")
+        end
     end).
 
 -spec ask(cowboy_req:req()) -> tuple().
