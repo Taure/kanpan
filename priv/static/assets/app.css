@@ -31,7 +31,8 @@ code, pre, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monosp
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); display: inline-block; }
 .dot.ok { background: var(--go); }
 .dot.bad { background: var(--stop); }
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs button { flex-shrink: 0; }
 .tabs button {
   background: none; border: 0; color: var(--dim); font: inherit; padding: 6px 10px; border-radius: 8px; cursor: pointer;
 }
@@ -178,3 +179,22 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 #talk-goal .label { font-size: 0.75rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 8px; }
 #talk-goal .text { white-space: pre-wrap; }
 #talk-work .session { margin-top: 6px; }
+
+.repo { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.repo > .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.repo > .head .title { font-weight: 600; }
+.tree { list-style: none; margin: 6px 0 0; padding-left: 14px; border-left: 1px solid var(--line); }
+.repo > .tree { border-left: 0; padding-left: 0; }
+.tree li { margin: 4px 0; }
+.node { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.9rem; }
+.node .id { font-family: ui-monospace, monospace; color: var(--dim); }
+.node .kind { color: var(--accent); font-size: 0.8rem; }
+.node .title { overflow: hidden; text-overflow: ellipsis; }
+.node.goal { cursor: pointer; font-weight: 600; }
+.node.goal .kind { text-transform: uppercase; letter-spacing: 0.06em; }
+
+@media (max-width: 560px) {
+  .bar { flex-wrap: wrap; row-gap: 6px; }
+  .tabs { width: 100%; justify-content: space-between; }
+  .tabs button { padding: 6px 4px; font-size: 0.92rem; }
+}

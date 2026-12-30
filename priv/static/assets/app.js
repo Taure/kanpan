@@ -199,6 +199,7 @@
     renderDeck(cards);
     renderFleet(fleet, deck.charters);
     renderTalk(deck.threads || [], fleet.sessions);
+    renderMap(deck.threads || [], fleet);
     renderLog(deck.recent);
   }
 
@@ -638,6 +639,91 @@
   });
 
   // Log
+
+  // Map
+
+  const ENDED = ["done", "failed", "rejected"];
+
+  function renderMap(threads, fleet) {
+    const box = $("map");
+    box.replaceChildren();
+    const flows = fleet.flows;
+    const goals = threads.filter((t) => t.goal && t.dir && t.status === "open");
+    const dirs = new Set([
+      ...fleet.sessions.map((s) => s.dir),
+      ...flows.filter((f) => !ENDED.includes(f.state)).map((f) => f.dir),
+      ...goals.map((t) => t.dir),
+    ]);
+    if (!dirs.size) {
+      box.append(el("p", { class: "hint" }, "Nothing at work."));
+      return;
+    }
+    [...dirs].filter(Boolean).sort((a, b) => base(a).localeCompare(base(b)))
+      .forEach((dir) => box.append(repo(dir, goals, flows, fleet.sessions)));
+  }
+
+  function base(dir) {
+    return dir.split("/").filter(Boolean).pop() || dir;
+  }
+
+  function repo(dir, goals, flows, sessions) {
+    const here = flows.filter((f) => f.dir === dir);
+    const mine = goals.filter((t) => t.dir === dir);
+    const conductors = new Set(mine.map((t) => t.flow));
+    const known = new Set(here.map((f) => f.id));
+    const roots = here.filter((f) => !conductors.has(f.id) && !ENDED.includes(f.state) &&
+      (f.parent === null || !known.has(f.parent)));
+    const people = sessions.filter((s) => s.dir === dir && !s.flow);
+    const live = here.filter((f) => !ENDED.includes(f.state));
+    const cost = live.reduce((n, f) => n + f.cost, 0) + people.reduce((n, s) => n + s.cost, 0);
+    const items = [
+      ...mine.map((t) => goalNode(t, here)),
+      ...roots.map((f) => flowNode(f, here)),
+      ...people.map(sessionNode),
+    ];
+    return el("div", { class: "repo" },
+      el("div", { class: "head" },
+        el("span", { class: "title", title: dir }, base(dir)),
+        el("span", { class: "hint" }, [
+          mine.length ? mine.length + (mine.length === 1 ? " goal" : " goals") : null,
+          live.length + (live.length === 1 ? " flow" : " flows"),
+          people.length ? people.length + (people.length === 1 ? " session" : " sessions") : null,
+          "$" + cost.toFixed(2),
+        ].filter(Boolean).join(" · "))),
+      el("ul", { class: "tree" }, items));
+  }
+
+  function goalNode(t, flows) {
+    const conductor = flows.find((f) => f.id === t.flow);
+    return el("li", {},
+      el("div", { class: "node goal", onclick: () => { showTab("talk"); showThread(t.id); } },
+        el("span", { class: "kind" }, "goal"),
+        el("span", { class: "title" }, t.title),
+        t.unread ? el("span", { class: "count" }, String(t.unread)) : null),
+      conductor ? el("ul", { class: "tree" }, flowNode(conductor, flows, "conductor"))
+        : el("div", { class: "hint" }, "The conductor's flow is not in the fleet yet."));
+  }
+
+  function flowNode(f, flows, label) {
+    const kids = flows.filter((c) => c.parent === f.id && c.id !== f.id).sort((a, b) => a.id - b.id);
+    return el("li", {},
+      el("div", { class: "node" },
+        el("span", { class: "id" }, "#" + f.id),
+        el("span", { class: "kind" }, label || f.kind),
+        el("span", { class: "state " + f.state }, f.state),
+        el("span", { class: "hint" }, [f.reason, "$" + f.cost.toFixed(2)].filter(Boolean).join(" · ")),
+        prLink(f.pr)),
+      kids.length ? el("ul", { class: "tree" }, kids.map((c) => flowNode(c, flows))) : null);
+  }
+
+  function sessionNode(s) {
+    return el("li", {},
+      el("div", { class: "node" },
+        el("span", { class: "id" }, "#" + s.id),
+        el("span", { class: "kind" }, s.agent),
+        el("span", { class: "title" }, s.title || "(untitled)"),
+        el("span", { class: "state " + s.state }, s.state)));
+  }
 
   function renderLog(recent) {
     const list = $("recent");
