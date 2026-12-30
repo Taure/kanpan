@@ -44,6 +44,7 @@ or is `~/.local/bin/shikisha`; `shikisha_socket` sets
     kind := binary(),
     branch := binary(),
     pr := binary(),
+    turns := non_neg_integer(),
     cost := float()
 }.
 
@@ -242,9 +243,9 @@ session(_) ->
 parse_flows(Out) ->
     [F || Line <- lines(Out), {ok, F} <- [flow(binary:split(Line, ~"\t", [global]))]].
 
-flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, _Turns, Cost | _]) ->
-    case {int(Id), int(Round), money(Cost)} of
-        {{ok, N}, {ok, R}, {ok, C}} when N > 0 ->
+flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, Pr, Turns, Cost | _]) ->
+    case {int(Id), int(Round), int(Turns), money(Cost)} of
+        {{ok, N}, {ok, R}, {ok, T}, {ok, C}} when N > 0 ->
             {ok, #{
                 id => N,
                 state => State,
@@ -256,6 +257,7 @@ flow([Id, State, Round, Reason, Dir, Author, Reviewer, _FlowDir, Kind, Branch, P
                 kind => Kind,
                 branch => dash(Branch),
                 pr => dash(Pr),
+                turns => T,
                 cost => C
             }};
         _ ->

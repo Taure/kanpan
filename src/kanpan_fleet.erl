@@ -441,18 +441,28 @@ permission_card(#{id := N, request := R, asks := Asks, title := Title}) ->
         end
     end.
 
+%% The turns are in the key: a conductor proposes again at the same round,
+%% and its turns hold still while it waits at the gate.
 gates(Flows) ->
     [
         {
-            iolist_to_binary([~"gate:", integer_to_binary(F), ~":", integer_to_binary(R)]),
+            iolist_to_binary([
+                ~"gate:",
+                integer_to_binary(F),
+                ~":",
+                integer_to_binary(R),
+                ~":",
+                integer_to_binary(T)
+            ]),
             gate_card(Flow)
         }
-     || #{id := F, round := R, state := ~"at_gate"} = Flow <- Flows
+     || #{id := F, round := R, turns := T, state := ~"at_gate"} = Flow <- Flows
     ].
 
 gate_card(#{
     id := F,
     round := Round,
+    turns := Turns,
     kind := Kind,
     reason := Reason,
     dir := Dir,
@@ -474,7 +484,8 @@ gate_card(#{
             Pr,
             ~"\nCost so far: ",
             float_to_binary(Cost, [{decimals, 2}]),
-            ~"\n\nApprove pushes the branch and opens the pull request for a build."
+            ~"\n\n",
+            approves(Kind)
         ]),
         {
             #{
@@ -486,9 +497,16 @@ gate_card(#{
                 ~"kind" => ~"gate",
                 ~"risk" => ~"high"
             },
-            #{do => gate, flow => F, round => Round}
+            #{do => gate, flow => F, round => Round, turns => Turns}
         }
     end.
+
+approves(~"conduct") ->
+    ~"The conductor proposes a flow; read it in the console. Approve starts it, Send back answers the conductor with your note, Reject drops it.";
+approves(~"plan") ->
+    ~"Approve accepts the plan. Send back gives the author another round with your note.";
+approves(_) ->
+    ~"Approve pushes the branch and opens the pull request. Send back gives the author another round with your note.".
 
 reap(Sessions, Seen, Charters, Now) ->
     Default = kanpan_config:idle() * 1000,
