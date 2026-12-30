@@ -19,7 +19,7 @@
          port => 4070
      }},
      {bootstrap_application, kanpan},
-     {plugins, [{pre_request, kanpan_headers, #{}}]}
+     {plugins, []}
  ]},
  {kanpan, [{port, 4070}]}
 ].
