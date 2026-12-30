@@ -56,11 +56,7 @@ device(Token) ->
     end.
 
 place(Req) ->
-    Host =
-        case cowboy_req:header(~"host", Req) of
-            H when is_binary(H) -> H;
-            _ -> ~""
-        end,
+    Host = authority(Req),
     {_, Port} = cowboy_req:sock(Req),
     {Hosts, Origins, Remote} =
         case kanpan_remote:at(Port) of
@@ -81,6 +77,13 @@ place(Req) ->
                     {ok, Remote}
             end
     end.
+
+%% The host and port the request names: the Host header in HTTP/1.1, the
+%% :authority pseudo-header in HTTP/2, as Cowboy parsed them.
+authority(#{host := H, port := P}) when is_binary(H), is_integer(P) ->
+    <<H/binary, ":", (integer_to_binary(P))/binary>>;
+authority(_) ->
+    ~"".
 
 bearer(Req) ->
     case cowboy_req:header(~"authorization", Req, ~"") of
