@@ -9,6 +9,9 @@ from kanpan's directory (`KANPAN_DIR`, default the user data dir).
 with the token in the URL fragment, which a browser never sends to the
 server. The old link stops working.
 
+`kanpan devices` lists the phones paired from the deck, `kanpan unlink NAME`
+forgets one. A new link leaves them paired, and says so.
+
 Exit status: 0 on an answer or success, 2 when the card was dismissed or
 withdrawn, 3 when a wait ran out, 1 on any error.
 """.
@@ -24,6 +27,8 @@ withdrawn, 3 when a wait ran out, 1 on any error.
     "       kanpan charter --session N PURPOSE\n"
     "       kanpan fleet\n"
     "       kanpan link\n"
+    "       kanpan devices\n"
+    "       kanpan unlink NAME\n"
 ).
 
 -spec main([string()]) -> no_return().
@@ -39,7 +44,7 @@ main(Args) ->
     end.
 
 -doc "The command the words ask for, or `usage`.".
--spec parse([binary()]) -> {ok, tuple() | fleet | link} | usage.
+-spec parse([binary()]) -> {ok, tuple() | fleet | link | devices} | usage.
 parse([~"ask" | Rest]) ->
     case flags(Rest, #{options => []}) of
         {Opts, [Title | Tail]} -> {ok, {ask, Opts#{title => join([Title | Tail])}}};
@@ -74,6 +79,10 @@ parse([~"fleet"]) ->
     {ok, fleet};
 parse([~"link"]) ->
     {ok, link};
+parse([~"devices"]) ->
+    {ok, devices};
+parse([~"unlink", Name]) ->
+    {ok, {unlink, Name}};
 parse(_) ->
     usage.
 
@@ -188,7 +197,27 @@ run(fleet) ->
 run(link) ->
     _ = dir(),
     say([url(), ~"/#t=", kanpan_config:mint(), $\n]),
-    0.
+    case kanpan_config:devices() of
+        [] ->
+            ok;
+        Ds ->
+            io:put_chars(standard_error, [
+                ~"still paired, until kanpan unlink NAME: ",
+                [[D, $\s] || D <- Ds],
+                $\n
+            ])
+    end,
+    0;
+run(devices) ->
+    _ = dir(),
+    [say([D, $\n]) || D <- kanpan_config:devices()],
+    0;
+run({unlink, Name}) ->
+    _ = dir(),
+    case kanpan_config:unlink(Name) of
+        ok -> 0;
+        {error, E} -> fail(E)
+    end.
 
 line(#{~"id" := Id, ~"state" := State, ~"title" := Title} = S) ->
     Purpose =

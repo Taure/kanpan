@@ -4,12 +4,33 @@ The HTTP API. Every route is behind `kanpan_auth`; what a route lets an
 agent do is decided here from the role of its token. An agent can ask, read
 a card and wait for it, read the fleet, record a charter, and propose a
 spawn or a retirement. Picking a card, acting on the fleet directly and the
-screen's own reads are the operator's.
+screen's own reads are the operator's, as are the push subscriptions.
+
+`POST /pair` takes no token: it trades a pairing code for a device token,
+on the remote listener only.
 """.
 
 -export([
-    state/1, wait/1, stats/1, ask/1, card/1, act/1, fleet/1, new/1, retire/1, send/1, charter/1
+    state/1,
+    wait/1,
+    stats/1,
+    ask/1,
+    card/1,
+    act/1,
+    fleet/1,
+    new/1,
+    retire/1,
+    send/1,
+    charter/1,
+    push_key/1,
+    push/1,
+    push_test/1,
+    pair/1,
+    devices/1,
+    unlink/1
 ]).
+
+-include_lib("kernel/include/logger.hrl").
 
 -define(MAX_BODY, 65536).
 
@@ -129,6 +150,89 @@ charter(#{bindings := #{~"id" := Sid}} = Req) ->
     session(Sid, fun(N) ->
         with_body(Req, fun(Body) -> done(kanpan_fleet:charter(N, Body, role(Req))) end)
     end).
+
+-spec push_key(cowboy_req:req()) -> tuple().
+push_key(Req) ->
+    operator(Req, fun() -> {json, 200, #{}, #{key => kanpan_push:key()}} end).
+
+-spec push(cowboy_req:req()) -> tuple().
+push(#{method := ~"DELETE"} = Req) ->
+    operator(Req, fun() ->
+        with_body(Req, fun
+            (#{~"endpoint" := E}) when is_binary(E) -> done(kanpan_push:unsubscribe(E));
+            (_) -> fail(400, ~"an endpoint is needed")
+        end)
+    end);
+push(Req) ->
+    operator(Req, fun() ->
+        with_body(Req, fun(Body) -> done(kanpan_push:subscribe(device(Req), Body)) end)
+    end).
+
+-spec push_test(cowboy_req:req()) -> tuple().
+push_test(Req) ->
+    operator(Req, fun() -> done(kanpan_push:test()) end).
+
+-spec pair(cowboy_req:req()) -> tuple().
+pair(Req) ->
+    with_body(Req, fun
+        (#{~"code" := Code}) when is_binary(Code), byte_size(Code) =< 32 ->
+            case kanpan_remote:pair(Code) of
+                {ok, Name, Token} -> {json, 200, #{}, #{device => Name, token => Token}};
+                error -> fail(403, ~"that code is wrong, used or old")
+            end;
+        (_) ->
+            fail(400, ~"a code is needed")
+    end).
+
+-spec devices(cowboy_req:req()) -> tuple().
+devices(#{method := ~"POST"} = Req) ->
+    desk(Req, fun() ->
+        with_body(Req, fun
+            (#{~"name" := Name}) when is_binary(Name) ->
+                case {kanpan_remote:url(), kanpan_remote:code(Name)} of
+                    {{ok, Url}, {ok, <<A:4/binary, B:4/binary>>}} ->
+                        {json, 201, #{}, #{url => Url, code => <<A/binary, "-", B/binary>>}};
+                    {{error, E}, _} ->
+                        fail(400, E);
+                    {_, {error, E}} ->
+                        fail(400, E)
+                end;
+            (_) ->
+                fail(400, ~"a name is needed")
+        end)
+    end);
+devices(Req) ->
+    operator(Req, fun() ->
+        Url =
+            case kanpan_remote:url() of
+                {ok, U} -> U;
+                {error, _} -> null
+            end,
+        {json, 200, #{}, #{devices => kanpan_config:devices(), url => Url}}
+    end).
+
+-spec unlink(cowboy_req:req()) -> tuple().
+unlink(#{bindings := #{~"name" := Name}} = Req) when is_binary(Name) ->
+    desk(Req, fun() ->
+        case kanpan_config:unlink(Name) of
+            ok ->
+                ?LOG_NOTICE(#{msg => ~"device unlinked", device => Name}),
+                done(ok);
+            {error, _} ->
+                fail(404, ~"no such device")
+        end
+    end).
+
+%% Devices are paired and unlinked only from the desk: the operator's own
+%% token on the loopback listener. A device token cannot make another
+%% device, so unlinking a lost phone ends its access.
+desk(#{auth_data := #{role := operator, device := none, remote := false}}, Then) ->
+    Then();
+desk(_, _) ->
+    fail(403, ~"devices are managed from the desk").
+
+device(#{auth_data := #{device := D}}) when is_binary(D) -> D;
+device(_) -> none.
 
 operator(Req, Then) ->
     case role(Req) of

@@ -51,3 +51,41 @@ tokens_test() ->
     ?assertEqual({ok, operator}, kanpan_config:check(Op2, [operator])),
     ?assertEqual(error, kanpan_config:check(~"short", [operator])),
     application:unset_env(kanpan, dir).
+
+devices_test() ->
+    Dir = filename:join("/tmp", "kanpan_dev_" ++ integer_to_list(erlang:system_time(nanosecond))),
+    application:set_env(kanpan, dir, Dir),
+    Op = kanpan_config:mint(),
+    ?assertEqual([], kanpan_config:devices()),
+    ?assertMatch({error, _}, kanpan_config:enrol(~"-phone")),
+    ?assertMatch({error, _}, kanpan_config:enrol(~"../x")),
+    {ok, Token} = kanpan_config:enrol(~"phone"),
+    ?assertEqual([~"phone"], kanpan_config:devices()),
+    ?assertEqual({ok, ~"phone"}, kanpan_config:device(Token)),
+    ?assertEqual(none, kanpan_config:device(Op)),
+    ?assertEqual({ok, operator}, kanpan_config:check(Token, [operator, agent])),
+    ?assertEqual(error, kanpan_config:check(Token, [agent])),
+    ?assertEqual({ok, operator}, kanpan_config:check(Op, [operator])),
+    {ok, Stored} = file:read_file(filename:join([Dir, "devices", "phone.sha256"])),
+    ?assertEqual(nomatch, binary:match(Stored, Token)),
+    {ok, Again} = kanpan_config:enrol(~"phone"),
+    ?assertEqual(error, kanpan_config:check(Token, [operator])),
+    ?assertEqual({ok, operator}, kanpan_config:check(Again, [operator])),
+    ok = file:write_file(filename:join([Dir, "devices", "Bad.sha256"]), Stored),
+    ?assertEqual([~"phone"], kanpan_config:devices()),
+    ?assertMatch({error, _}, kanpan_config:unlink(~"tablet")),
+    ?assertMatch({error, _}, kanpan_config:unlink(~"../operator")),
+    ?assertEqual(ok, kanpan_config:unlink(~"phone")),
+    ?assertEqual(error, kanpan_config:check(Again, [operator])),
+    ?assertEqual({ok, operator}, kanpan_config:check(Op, [operator])),
+    application:unset_env(kanpan, dir).
+
+name_test_() ->
+    [
+        ?_assert(kanpan_config:name(~"phone-2")),
+        ?_assertNot(kanpan_config:name(~"")),
+        ?_assertNot(kanpan_config:name(~"-x")),
+        ?_assertNot(kanpan_config:name(~"a.b")),
+        ?_assertNot(kanpan_config:name(~"A")),
+        ?_assertNot(kanpan_config:name(binary:copy(~"a", 33)))
+    ].

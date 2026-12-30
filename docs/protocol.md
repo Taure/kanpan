@@ -14,6 +14,9 @@ Not stable. Everything is JSON over HTTP on 127.0.0.1:4070, under `/api`.
   Bodies are JSON objects up to 64 KB (else 413).
 - Errors are `{"error": "<text>"}`. A route that is the operator's answers
   an agent with 403.
+- On the remote listener (`remote.json`, ADR 0005) the only `Host` is the
+  remote `host:port`, an `Origin` must be `https://host:port`, and only the
+  operator's and devices' tokens count.
 
 ## Cards
 
@@ -56,6 +59,23 @@ them does the act:
 |---|---|---|---|
 | GET | `/state` | operator | `{"version", "deck", "fleet"}`: the whole state. |
 | GET | `/wait?since=V&ms=M` | operator | Returns `{"version"}` when it passes `V`, or after `M` ms (at most 55 s). Read `/state` again when it moves. |
+
+## Push and pairing
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/push/key` | operator | `{"key"}`: the VAPID public key to subscribe with, base64url. |
+| POST | `/push` | operator | Body: `PushSubscription.toJSON()`. Only Apple, Google, Mozilla and Microsoft push services; at most eight. |
+| DELETE | `/push` | operator | Body: `{"endpoint"}`. |
+| POST | `/push/test` | operator | Push the current count now. |
+| GET | `/devices` | operator | `{"devices", "url"}`: paired devices, and the remote URL or null. |
+| POST | `/devices` | desk | Body: `{"name"}`. A pairing code for it: `{"url", "code"}`, 201. |
+| DELETE | `/devices/:name` | desk | Unlink: the device's token stops working. |
+| POST | `/pair` (not under `/api`) | no token, remote listener only | Body: `{"code"}`. Answers `{"device", "token"}`, or 403. |
+
+A push payload is `{"open": N}`, encrypted for the subscription. "desk" is
+the operator token on the loopback listener: a device token cannot pair or
+unlink devices, so unlinking a lost phone ends its access.
 
 ## Fleet
 

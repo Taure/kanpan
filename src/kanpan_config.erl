@@ -7,6 +7,10 @@ There are two tokens. The operator's opens the deck and can pick, spawn and
 retire. An agent's can ask, read its own cards and propose a spawn or a
 retirement, which the operator then decides. An agent never picks a card.
 
+A phone holds a device token of its own, with the operator's rights, which
+it gets by pairing (`kanpan_remote`). Only hashes are kept, one file per
+device under `devices/`; unlinking deletes it.
+
 Agents run as the operator's user, so nothing on disk is out of their
 reach: the operator token is kept only as a hash, and a sandbox that keeps
 agents out of this directory and the shikisha socket is what makes the
@@ -18,6 +22,12 @@ split hold (docs/adr/0002).
     token/1,
     mint/0,
     check/2,
+    device/1,
+    devices/0,
+    enrol/1,
+    unlink/1,
+    name/1,
+    keep/2,
     roots/0,
     allowed/1,
     real/1,
@@ -83,6 +93,12 @@ write(Path, Content) ->
     ok = file:rename(Tmp, Path),
     Content.
 
+-doc "Write `Content` to `Path` in kanpan's directory, 0600, by a rename.".
+-spec keep(binary(), iodata()) -> ok.
+keep(Path, Content) ->
+    _ = write(Path, Content),
+    ok.
+
 operator_hash() ->
     case file:read_file(filename:join(dir(), ~"operator.sha256")) of
         {ok, <<Hex:64/binary, _/binary>>} -> Hex;
@@ -102,9 +118,94 @@ check(_, _) ->
 matches(agent, Presented) ->
     crypto:hash_equals(token(agent), Presented);
 matches(operator, Presented) ->
+    Hash = hex(Presented),
+    Same = fun(Hex) -> crypto:hash_equals(Hex, Hash) end,
     case operator_hash() of
         undefined -> false;
-        Hex -> crypto:hash_equals(Hex, binary:encode_hex(crypto:hash(sha256, Presented)))
+        Hex -> Same(Hex)
+    end orelse lists:any(Same, [H || {_, H} <- device_hashes()]).
+
+hex(Token) ->
+    binary:encode_hex(crypto:hash(sha256, Token)).
+
+-doc "The device a token belongs to, or `none` for any other token.".
+-spec device(binary()) -> {ok, binary()} | none.
+device(Presented) when is_binary(Presented), byte_size(Presented) =:= 43 ->
+    Hash = hex(Presented),
+    case [N || {N, H} <- device_hashes(), crypto:hash_equals(H, Hash)] of
+        [Name | _] -> {ok, Name};
+        [] -> none
+    end;
+device(_) ->
+    none.
+
+-doc "The paired devices, by name.".
+-spec devices() -> [binary()].
+devices() ->
+    [N || {N, _} <- device_hashes()].
+
+device_hashes() ->
+    Dir = filename:join(dir(), ~"devices"),
+    case file:list_dir(Dir) of
+        {ok, Files} ->
+            [
+                {Name, Hex}
+             || F <- Files,
+                {ok, Name} <- [stem(path(F))],
+                {ok, <<Hex:64/binary, _/binary>>} <- [file:read_file(filename:join(Dir, F))]
+            ];
+        {error, _} ->
+            []
+    end.
+
+stem(File) ->
+    case string:split(File, ~".sha256", trailing) of
+        [Name, <<>>] when is_binary(Name) ->
+            case name(Name) of
+                true -> {ok, Name};
+                false -> error
+            end;
+        _ ->
+            error
+    end.
+
+-doc "Whether `Name` may name a device: 1 to 32 of `a-z`, `0-9` and `-`, not starting with `-`.".
+-spec name(binary()) -> boolean().
+name(<<C, _/binary>> = Name) when byte_size(Name) =< 32, C =/= $- ->
+    lists:all(
+        fun(X) -> (X >= $a andalso X =< $z) orelse (X >= $0 andalso X =< $9) orelse X =:= $- end,
+        binary_to_list(Name)
+    );
+name(_) ->
+    false.
+
+-doc """
+A new token for the device `Name`, whose hash replaces that device's old
+one. `kanpan_remote` calls it once a pairing code checks out.
+""".
+-spec enrol(binary()) -> {ok, binary()} | {error, binary()}.
+enrol(Name) ->
+    case name(Name) of
+        true ->
+            Token = fresh(),
+            Dir = filename:join(dir(), ~"devices"),
+            ok = filelib:ensure_path(Dir),
+            ok = file:change_mode(Dir, 8#700),
+            _ = write(filename:join(Dir, <<Name/binary, ".sha256">>), hex(Token)),
+            {ok, Token};
+        false ->
+            {error, ~"a device name is 1 to 32 of a-z, 0-9 and -"}
+    end.
+
+-doc "Forget the device `Name`: its token stops working.".
+-spec unlink(binary()) -> ok | {error, binary()}.
+unlink(Name) ->
+    case
+        name(Name) andalso
+            file:delete(filename:join([dir(), ~"devices", <<Name/binary, ".sha256">>]))
+    of
+        ok -> ok;
+        _ -> {error, ~"no such device"}
     end.
 
 -doc "The directories a spawned session may run in or under.".

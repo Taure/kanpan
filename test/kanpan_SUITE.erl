@@ -1,5 +1,6 @@
 -module(kanpan_SUITE).
 -include_lib("common_test/include/ct.hrl").
+-include_lib("kernel/include/file.hrl").
 
 -export([all/0, init_per_suite/1, end_per_suite/1, init_per_testcase/2, end_per_testcase/2]).
 -export([
@@ -17,7 +18,9 @@
     lineage/1,
     restart/1,
     interrupted/1,
-    compaction/1
+    compaction/1,
+    push/1,
+    remote/1
 ]).
 
 -define(PORT, 4079).
@@ -38,7 +41,9 @@ all() ->
         lineage,
         restart,
         interrupted,
-        compaction
+        compaction,
+        push,
+        remote
     ].
 
 init_per_suite(Config) ->
@@ -99,6 +104,7 @@ init_per_testcase(_Case, Config) ->
     [{base, Base}, {fake, Fake}, {root, Root} | Config].
 
 end_per_testcase(_Case, _Config) ->
+    application:unset_env(kanpan, remote),
     application:stop(kanpan),
     application:stop(nova),
     ok.
@@ -197,6 +203,105 @@ guards(_Config) ->
     {200, #{~"start_url" := ~"/"}} = request(get, "/manifest.json", [], none),
     {200, _} = request(get, "/assets/icon.svg", [], none),
     {200, _} = request(get, "/", [], none).
+
+push(_Config) ->
+    {403, _} = get(agent, "/api/push/key"),
+    {200, #{~"key" := Key}} = get(operator, "/api/push/key"),
+    {ok, <<4, _:64/binary>>} = kanpan_webpush:unb64(Key),
+    {Ua, _} = kanpan_webpush:keys(),
+    Sub = fun(Endpoint) ->
+        #{
+            endpoint => Endpoint,
+            keys => #{
+                p256dh => kanpan_webpush:b64(Ua),
+                auth => kanpan_webpush:b64(crypto:strong_rand_bytes(16))
+            }
+        }
+    end,
+    {400, _} = post(operator, "/api/push", Sub(~"https://evil.example/push")),
+    {400, _} = post(operator, "/api/push", Sub(~"http://fcm.googleapis.com/x")),
+    {403, _} = post(agent, "/api/push", Sub(~"https://fcm.googleapis.com/fcm/send/a")),
+    {200, _} = post(operator, "/api/push", Sub(~"https://fcm.googleapis.com/fcm/send/a")),
+    File = filename:join(kanpan_config:dir(), "push.json"),
+    {ok, #file_info{mode = Mode}} = file:read_file_info(File),
+    true = is_integer(Mode),
+    0 = Mode band 8#077,
+    {ok, Kept} = file:read_file(File),
+    [#{~"endpoint" := ~"https://fcm.googleapis.com/fcm/send/a", ~"device" := null}] =
+        json:decode(Kept),
+    {200, _} = request(
+        delete,
+        "/api/push",
+        [auth(operator)],
+        {"application/json", json:encode(#{endpoint => ~"https://fcm.googleapis.com/fcm/send/a"})}
+    ),
+    {ok, ~"[]"} = file:read_file(File),
+    {_, Js} = raw(get, "/sw.js", []),
+    "text/javascript" = proplists:get_value("content-type", Js),
+    {200, _} = request(get, "/assets/icon-180.png", [], none),
+    {200, #{~"icons" := [_ | _]}} = request(get, "/manifest.json", [], none).
+
+remote(_Config) ->
+    {404, _} = request(post, "/pair", [], {"application/json", ~"{\"code\":\"x\"}"}),
+    {403, _} = post(agent, "/api/devices", #{name => ~"phone"}),
+    {400, _} = post(operator, "/api/devices", #{name => ~"phone"}),
+    ok = file:write_file(
+        filename:join(kanpan_config:dir(), "remote.json"),
+        json:encode(#{
+            interface => ~"lo",
+            ip => ~"100.64.0.1",
+            port => 4444,
+            host => ~"kanpan.test",
+            cert => ~"/nonexistent/cert.pem",
+            key => ~"/nonexistent/key.pem"
+        })
+    ),
+    {400, _} = post(operator, "/api/devices", #{name => ~"Bad"}),
+    {201, #{~"url" := ~"https://kanpan.test:4444", ~"code" := Code}} =
+        post(operator, "/api/devices", #{name => ~"phone"}),
+    {200, #{~"devices" := [], ~"url" := ~"https://kanpan.test:4444"}} =
+        get(operator, "/api/devices"),
+    application:set_env(kanpan, remote, #{
+        ip => {127, 0, 0, 1}, host => ~"kanpan.test", port => ?PORT
+    }),
+    Here = {"host", "kanpan.test:" ++ integer_to_list(?PORT)},
+    Origin = {"origin", "https://kanpan.test:" ++ integer_to_list(?PORT)},
+    {421, _} = get(operator, "/api/state"),
+    {401, _} = request(get, "/api/state", [auth(agent), Here], none),
+    {200, _} = request(get, "/api/state", [auth(operator), Here], none),
+    Pair = fun(C, Headers) ->
+        request(post, "/pair", Headers, {"application/json", json:encode(#{code => C})})
+    end,
+    {415, _} = Pair(~"x", [Here, {"origin", "http://kanpan.test:" ++ integer_to_list(?PORT)}]),
+    {403, _} = Pair(~"AAAA-AAAA", [Here, Origin]),
+    {200, #{~"device" := ~"phone", ~"token" := Token}} =
+        Pair(string:lowercase(Code), [Here, Origin]),
+    {403, _} = Pair(Code, [Here, Origin]),
+    Bearer = {"authorization", "Bearer " ++ binary_to_list(Token)},
+    {200, _} = request(get, "/api/state", [Bearer, Here], none),
+    {200, #{~"devices" := [~"phone"]}} = request(get, "/api/devices", [Bearer, Here], none),
+    {ok, Code2} = kanpan_remote:code(~"tablet"),
+    [{403, _} = Pair(~"AAAAAAAA", [Here, Origin]) || _ <- lists:seq(1, 5)],
+    {403, _} = Pair(Code2, [Here, Origin]),
+    {403, _} = request(
+        post, "/api/devices", [Bearer, Here, Origin], {"application/json", ~"{\"name\":\"x\"}"}
+    ),
+    {403, _} = request(
+        post,
+        "/api/devices",
+        [auth(operator), Here, Origin],
+        {"application/json", ~"{\"name\":\"x\"}"}
+    ),
+    {403, _} = request(
+        delete, "/api/devices/phone", [Bearer, Here, Origin], {"application/json", ~"{}"}
+    ),
+    application:unset_env(kanpan, remote),
+    {403, _} = request(delete, "/api/devices/phone", [Bearer], {"application/json", ~"{}"}),
+    {404, _} = request(
+        delete, "/api/devices/tablet", [auth(operator)], {"application/json", ~"{}"}
+    ),
+    {200, _} = request(delete, "/api/devices/phone", [auth(operator)], {"application/json", ~"{}"}),
+    {401, _} = request(get, "/api/state", [Bearer], none).
 
 headers(_Config) ->
     Want = lists:sort([{binary_to_list(K), binary_to_list(V)} || K := V <- kanpan_headers:headers()]),

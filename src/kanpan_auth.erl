@@ -7,9 +7,13 @@ read, so a page from another site cannot act with the operator's rights. The
 `Host` must be one kanpan answers to, which stops DNS rebinding, and a
 request with a body must be `application/json` and, if it carries an
 `Origin`, come from that same host.
+
+On the remote listener (`kanpan_remote`) only the operator's rights count,
+`Host` must be the remote host and port, and an `Origin` must be its
+`https` origin. Pairing there needs no token, only those checks.
 """.
 
--export([operator/1, anyone/1, hosts/1]).
+-export([operator/1, anyone/1, pairing/1, hosts/1]).
 
 -spec operator(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
 operator(Req) ->
@@ -19,23 +23,84 @@ operator(Req) ->
 anyone(Req) ->
     guard(Req, [operator, agent]).
 
+-doc "Only on the remote listener, with no token: the pairing request.".
+-spec pairing(cowboy_req:req()) -> {true, map()} | {false, integer(), map(), binary()}.
+pairing(Req) ->
+    case place(Req) of
+        {ok, true} -> {true, #{role => none}};
+        {ok, false} -> refuse(404, ~"not here");
+        Refused -> Refused
+    end.
+
 guard(Req, Roles) ->
-    Host = cowboy_req:header(~"host", Req, ~""),
-    {_, Port} = cowboy_req:sock(Req),
-    case lists:member(Host, hosts(Port)) of
-        false ->
-            refuse(421, ~"unknown host");
-        true ->
-            case body_ok(Req, Host) of
+    case place(Req) of
+        {ok, Remote} ->
+            Allowed =
+                case Remote of
+                    true -> [R || R <- Roles, R =:= operator];
+                    false -> Roles
+                end,
+            Token = bearer(Req),
+            case kanpan_config:check(Token, Allowed) of
+                {ok, Role} -> {true, #{role => Role, device => device(Token), remote => Remote}};
+                error -> refuse(401, ~"a valid token is required")
+            end;
+        Refused ->
+            Refused
+    end.
+
+device(Token) ->
+    case kanpan_config:device(Token) of
+        {ok, Name} -> Name;
+        none -> none
+    end.
+
+%% Which listener took the request decides the rules: the remote one by its
+%% address and port, loopback by its address. Any other is refused, so a
+%% listener kanpan no longer knows as remote never gets the loopback rules.
+place(Req) ->
+    Host = authority(Req),
+    {Local, Port} = cowboy_req:sock(Req),
+    Rules =
+        case {kanpan_remote:at(Local, Port), loopback(Local)} of
+            {{ok, R}, _} ->
+                Here = <<R/binary, ":", (integer_to_binary(Port))/binary>>,
+                {[Here], [<<"https://", Here/binary>>], true};
+            {none, true} ->
+                {hosts(Port), [<<"http://", Host/binary>>, <<"https://", Host/binary>>], false};
+            {none, false} ->
+                unknown
+        end,
+    case Rules of
+        unknown ->
+            refuse(421, ~"unknown listener");
+        {Hosts, Origins, Remote} ->
+            case lists:member(Host, Hosts) of
                 false ->
-                    refuse(415, ~"a request with a body must be application/json from this origin");
+                    refuse(421, ~"unknown host");
                 true ->
-                    case kanpan_config:check(bearer(Req), Roles) of
-                        {ok, Role} -> {true, #{role => Role}};
-                        error -> refuse(401, ~"a valid token is required")
+                    case body_ok(Req, Origins) of
+                        false ->
+                            refuse(
+                                415,
+                                ~"a request with a body must be application/json from this origin"
+                            );
+                        true ->
+                            {ok, Remote}
                     end
             end
     end.
+
+loopback({127, _, _, _}) -> true;
+loopback({0, 0, 0, 0, 0, 0, 0, 1}) -> true;
+loopback(_) -> false.
+
+%% The host and port the request names: the Host header in HTTP/1.1, the
+%% :authority pseudo-header in HTTP/2, as Cowboy parsed them.
+authority(#{host := H, port := P}) when is_binary(H), is_integer(P) ->
+    <<H/binary, ":", (integer_to_binary(P))/binary>>;
+authority(_) ->
+    ~"".
 
 bearer(Req) ->
     case cowboy_req:header(~"authorization", Req, ~"") of
@@ -43,11 +108,11 @@ bearer(Req) ->
         _ -> ~""
     end.
 
-body_ok(#{method := Method} = Req, Host) when
+body_ok(#{method := Method} = Req, Origins) when
     Method =:= ~"POST"; Method =:= ~"PUT"; Method =:= ~"DELETE"
 ->
     json(cowboy_req:header(~"content-type", Req, ~"")) andalso
-        origin(cowboy_req:header(~"origin", Req, undefined), Host);
+        origin(cowboy_req:header(~"origin", Req, undefined), Origins);
 body_ok(_, _) ->
     true.
 
@@ -56,8 +121,8 @@ json(_) -> false.
 
 origin(undefined, _) ->
     true;
-origin(Origin, Host) ->
-    Origin =:= <<"http://", Host/binary>> orelse Origin =:= <<"https://", Host/binary>>.
+origin(Origin, Origins) ->
+    lists:member(Origin, Origins).
 
 -doc "The `Host` headers kanpan answers to: loopback on the port the request came in on, and the `hosts` env.".
 -spec hosts(inet:port_number()) -> [binary()].
