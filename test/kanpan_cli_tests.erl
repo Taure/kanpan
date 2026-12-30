@@ -145,3 +145,12 @@ safe_test_() ->
         Clear(~"ftp://127.0.0.1"),
         Clear(~"deck.test")
     ].
+
+bearer_test() ->
+    true = os:unsetenv("KANPAN_TOKEN"),
+    ?assertMatch({error, _}, kanpan_cli:bearer([{verify, verify_peer}])),
+    true = os:putenv("KANPAN_TOKEN", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    Token = ~"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ?assertEqual({ok, Token}, kanpan_cli:bearer([{verify, verify_peer}])),
+    ?assertEqual({ok, Token}, kanpan_cli:bearer([])),
+    true = os:unsetenv("KANPAN_TOKEN").

@@ -83,9 +83,14 @@ ask(Req) ->
 
 -spec card(cowboy_req:req()) -> tuple().
 card(#{bindings := #{~"id" := Id}} = Req) when is_binary(Id) ->
-    case int(qs(~"wait", Req), 0) of
-        0 -> card_reply(kanpan_deck:card(Id), 200);
-        S when is_integer(S) -> card_reply(kanpan_deck:await(Id, min(S, 55) * 1000), 200)
+    case own(Req, kanpan_deck:card(Id), ~"no such card") of
+        {error, _} = E ->
+            card_reply(E, 200);
+        Now ->
+            case int(qs(~"wait", Req), 0) of
+                0 -> card_reply(Now, 200);
+                S when is_integer(S) -> card_reply(kanpan_deck:await(Id, min(S, 55) * 1000), 200)
+            end
     end.
 
 -spec act(cowboy_req:req()) -> tuple().
@@ -133,10 +138,29 @@ goal(Req) ->
 -spec thread(cowboy_req:req()) -> tuple().
 thread(#{bindings := #{~"id" := Id}} = Req) when is_binary(Id) ->
     After = int(qs(~"after", Req), 0),
-    case int(qs(~"wait", Req), 0) of
-        0 -> thread_reply(kanpan_deck:thread(Id, After), 200);
-        S -> thread_reply(kanpan_deck:thread_await(Id, After, min(S, 55) * 1000), 200)
+    case own(Req, kanpan_deck:thread(Id, After), ~"no such thread") of
+        {error, _} = E ->
+            thread_reply(E, 200);
+        Now ->
+            case int(qs(~"wait", Req), 0) of
+                0 -> thread_reply(Now, 200);
+                S -> thread_reply(kanpan_deck:thread_await(Id, After, min(S, 55) * 1000), 200)
+            end
     end.
+
+%% A named agent reads only the cards and threads it opened (ADR 0010); any
+%% other reads as missing.
+own(#{auth_data := #{name := Name}}, {ok, #{from := From}} = Found, Missing) when
+    is_binary(Name)
+->
+    case <<"@", Name/binary>> of
+        From -> Found;
+        _ -> {error, Missing}
+    end;
+own(#{auth_data := #{name := Name}}, {ok, _}, Missing) when is_binary(Name) ->
+    {error, Missing};
+own(_, Result, _) ->
+    Result.
 
 -spec thread_act(cowboy_req:req()) -> tuple().
 thread_act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id) ->

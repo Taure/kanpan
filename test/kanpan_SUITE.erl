@@ -338,7 +338,11 @@ named(_Config) ->
         {403, _} = post(agent, "/api/cards", #{title => ~"Me?", options => [~"A"], from => F})
      || F <- [~"lab", ~"Lab", ~"@lab", ~"@other"]
     ],
-    {201, _} = post(agent, "/api/cards", #{title => ~"Me?", options => [~"A"], from => ~"57"}),
+    {201, #{~"id" := Theirs}} =
+        post(agent, "/api/cards", #{title => ~"Me?", options => [~"A"], from => ~"57"}),
+    {404, _} = request(get, "/api/cards/" ++ binary_to_list(Theirs), [Lab], none),
+    {404, _} = request(get, "/api/cards/" ++ binary_to_list(Theirs) ++ "?wait=5", [Lab], none),
+    {200, _} = request(get, "/api/cards/" ++ binary_to_list(Theirs), [auth(agent)], none),
     {200, #{~"id" := Card}} =
         request(get, "/api/cards/" ++ binary_to_list(Card), [Lab], none),
     {201, #{~"id" := Thread, ~"from" := ~"@lab"}} =
@@ -392,6 +396,8 @@ named(_Config) ->
     ),
     {200, #{~"count" := 1}} =
         request(get, "/api/threads/" ++ binary_to_list(FarThread), [FarAuth, Here], none),
+    {404, _} = request(get, "/api/threads/" ++ binary_to_list(Thread), [FarAuth, Here], none),
+    {404, _} = request(get, "/api/cards/" ++ binary_to_list(Card), [FarAuth, Here], none),
     {403, _} = request(get, "/api/state", [FarAuth, Here], none),
     {403, _} = request(get, "/api/fleet", [FarAuth, Here], none),
     {401, _} = request(get, "/api/cards/" ++ binary_to_list(Card), [auth(agent), Here], none),

@@ -22,7 +22,8 @@ no agent token at all, so those agents cannot reach it.
 - **The same reach as at home.** On the remote listener a mesh token
   reaches only the cards and threads routes (`kanpan_auth:talk/1`), speaks
   as `@NAME`, and never sets `reply_to` or `to`, exactly as ADR 0009 has it
-  on loopback. Every other route answers 403.
+  on loopback. Every other route answers 403. A named agent, here or on the
+  mesh, reads only the cards and threads it opened; any other answers 404.
 - **The shared agent token stays home.** It is still refused on the remote
   listener. So is every other agent's token.
 - **The mesh's own policy comes first.** A machine reaches the port only
@@ -32,6 +33,8 @@ no agent token at all, so those agents cannot reach it.
   `https`, with the certificate checked against the system's CAs and the
   host name and TLS 1.3 only, or over `http` only to `127.0.0.1` or
   `localhost`. Any other `KANPAN_URL` is refused before a request is made.
+  Over `https` only `KANPAN_TOKEN` is sent, never the shared token, which
+  is no use off this machine and must not leave it.
 
 ## Consequences
 

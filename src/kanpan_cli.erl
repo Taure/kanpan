@@ -19,7 +19,7 @@ withdrawn, 3 when a wait ran out, 1 on any error.
 -export([main/1, parse/1, call/3]).
 
 -ifdef(TEST).
--export([message/1, safe/1]).
+-export([message/1, safe/1, bearer/1]).
 -endif.
 
 -define(USAGE,
@@ -497,7 +497,23 @@ safe(_) ->
     {error, ~"KANPAN_URL must start with https:// or http://"}.
 
 request(Method, Url, Body, Tls) ->
-    Headers = [{"authorization", "Bearer " ++ binary_to_list(token(agent))}],
+    case bearer(Tls) of
+        {ok, Token} -> send(Method, Url, Body, Tls, Token);
+        {error, _} = E -> E
+    end.
+
+%% The shared token never leaves this machine: over https only a named
+%% agent's own token is sent (ADR 0010).
+bearer([]) ->
+    {ok, token(agent)};
+bearer(_) ->
+    case os:getenv("KANPAN_TOKEN") of
+        T when is_list(T), length(T) =:= 43 -> {ok, unicode:characters_to_binary(T)};
+        _ -> {error, ~"over https only a named agent's KANPAN_TOKEN is sent"}
+    end.
+
+send(Method, Url, Body, Tls, Token) ->
+    Headers = [{"authorization", "Bearer " ++ binary_to_list(Token)}],
     Req =
         case Body of
             none -> {Url, Headers};
