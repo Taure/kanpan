@@ -7,6 +7,8 @@ reads it, so the operator's messages are its instructions, and the flows
 its proposals start name it as their parent.
 """.
 
+-include_lib("kernel/include/logger.hrl").
+
 -export([start/1, text/3]).
 
 -doc """
@@ -19,6 +21,7 @@ start(#{} = In) ->
     maybe
         {ok, Dir} ?= dir(maps:get(~"dir", In, null)),
         Opened = In#{
+            ~"dir" => Dir,
             ~"text" => text(
                 maps:get(~"title", In, null),
                 maps:get(~"goal", In, null),
@@ -29,7 +32,19 @@ start(#{} = In) ->
         },
         {ok, _} ?= kanpan_thread:new(Opened#{~"flow" => null}, operator, 0),
         {ok, Flow} ?= kanpan_shikisha:conduct(Dir),
-        kanpan_deck:thread_open(Opened#{~"flow" => Flow}, operator)
+        case kanpan_deck:thread_open(Opened#{~"flow" => Flow}, operator) of
+            {ok, Thread} ->
+                {ok, Thread};
+            {error, Why} ->
+                ?LOG_WARNING(#{msg => ~"a goal's conductor has no thread", flow => Flow}),
+                {error,
+                    iolist_to_binary([
+                        ~"the conductor, flow ",
+                        integer_to_binary(Flow),
+                        ~", started but its thread could not be opened: ",
+                        Why
+                    ])}
+        end
     else
         {error, Reason} -> {error, Reason}
     end;

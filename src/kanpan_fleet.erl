@@ -368,15 +368,17 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
             failed(Reason, D#{ticks := Ticks + 1})
     end.
 
-%% A goal's messages go to the session its conductor's flow names now.
+%% A goal goes to the session of its own conductor: a flow of kind
+%% `conduct` with the goal's flow id, in the goal's directory.
 route(Flows) ->
-    Sessions = #{F => S || #{id := F, session := S} <- Flows, is_integer(S)},
+    Sessions =
+        #{
+            {F, Dir} => S
+         || #{id := F, kind := ~"conduct", dir := Dir, session := S} <- Flows, is_integer(S)
+        },
     _ = [
         kanpan_deck:thread_route(Id, S)
-     || {Id, F, To} <- kanpan_deck:goals(),
-        S <- [maps:get(F, Sessions, To)],
-        is_integer(S),
-        S =/= To
+     || {Id, F, Dir} <- kanpan_deck:goals(), #{{F, Dir} := S} <- [Sessions]
     ],
     ok.
 

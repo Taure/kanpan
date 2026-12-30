@@ -578,7 +578,7 @@
           el("span", { class: "title" }, f.id === t.flow ? "conductor" : f.kind),
           el("span", { class: "state " + f.state }, f.state)),
         el("div", { class: "sub" }, (f.reason ? f.reason + " · " : "") + "$" + f.cost.toFixed(2)),
-        f.pr ? el("a", { href: f.pr, target: "_blank", rel: "noopener" }, f.pr) : null)));
+        prLink(f.pr))));
   }
 
   $("goal-form").addEventListener("submit", async (e) => {

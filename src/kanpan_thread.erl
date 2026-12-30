@@ -25,6 +25,7 @@ session with.
     to := pos_integer() | undefined,
     flow := pos_integer() | undefined,
     goal := binary() | undefined,
+    dir := binary() | undefined,
     status := open | closed,
     opened := integer(),
     count := non_neg_integer(),
@@ -54,6 +55,7 @@ new(In, Who, Now) when is_map(In) ->
         {ok, To} ?= to(Who, From, maps:get(~"to", In, null)),
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
         {ok, Goal} ?= goal(Who, maps:get(~"goal", In, null)),
+        {ok, Dir} ?= dir(Who, maps:get(~"dir", In, null)),
         Thread = #{
             id => id(),
             title => Title,
@@ -61,6 +63,7 @@ new(In, Who, Now) when is_map(In) ->
             to => To,
             flow => Flow,
             goal => Goal,
+            dir => Dir,
             status => open,
             opened => Now,
             count => 0,
@@ -83,6 +86,7 @@ fields(#{
     to := To,
     flow := Flow,
     goal := Goal,
+    dir := Dir,
     opened := At,
     messages := [First | _]
 }) ->
@@ -93,6 +97,7 @@ fields(#{
         ~"to" => null_if(To),
         ~"flow" => null_if(Flow),
         ~"goal" => null_if(Goal),
+        ~"dir" => null_if(Dir),
         ~"opened" => At,
         ~"text" => maps:get(text, First)
     }.
@@ -109,6 +114,7 @@ restore(#{~"id" := Id, ~"opened" := At, ~"from" := F} = In) when
         {ok, To} ?= session(maps:get(~"to", In, null)),
         {ok, Flow} ?= flow(maps:get(~"flow", In, null)),
         {ok, Goal} ?= goal(operator, maps:get(~"goal", In, null)),
+        {ok, Dir} ?= dir(operator, maps:get(~"dir", In, null)),
         Thread = #{
             id => Id,
             title => Title,
@@ -116,6 +122,7 @@ restore(#{~"id" := Id, ~"opened" := At, ~"from" := F} = In) when
             to => To,
             flow => Flow,
             goal => Goal,
+            dir => Dir,
             status => open,
             opened => At,
             count => 0,
@@ -233,6 +240,7 @@ summary(
         to := To,
         flow := Flow,
         goal := Goal,
+        dir := Dir,
         status := Status,
         opened := At,
         count := C,
@@ -252,6 +260,7 @@ summary(
         to => null_if(To),
         flow => null_if(Flow),
         goal => null_if(Goal),
+        dir => null_if(Dir),
         status => Status,
         opened => At,
         count => C,
@@ -344,6 +353,11 @@ goal(operator, _) ->
     {error, ~"a goal says what done means"};
 goal(agent, _) ->
     {error, ~"only the operator sets a goal"}.
+
+%% The directory of a goal's conductor, as kanpan resolved it.
+dir(_, null) -> {ok, undefined};
+dir(operator, <<"/", _/binary>> = D) when byte_size(D) =< 4096 -> {ok, D};
+dir(_, _) -> {error, ~"dir is a goal's, set by kanpan"}.
 
 flow(null) -> {ok, undefined};
 flow(N) when is_integer(N), N > 0 -> {ok, N};

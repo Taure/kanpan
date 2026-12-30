@@ -166,8 +166,22 @@ says(T, 0, _) -> T;
 says(T, N, From) -> says(kanpan_thread:said(T, From, ~"m", N), N - 1, From).
 
 goal_test() ->
-    In = #{~"title" => ~"Ship it", ~"text" => ~"x", ~"goal" => ~"  CI is green  ", ~"flow" => 30},
-    {ok, #{goal := ~"CI is green", flow := 30} = T} = kanpan_thread:new(In, operator, 1),
+    In = #{
+        ~"title" => ~"Ship it",
+        ~"text" => ~"x",
+        ~"goal" => ~"  CI is green  ",
+        ~"flow" => 30,
+        ~"dir" => ~"/r/kanpan"
+    },
+    {ok, #{goal := ~"CI is green", flow := 30, dir := ~"/r/kanpan"} = T} =
+        kanpan_thread:new(In, operator, 1),
+    ?assertMatch({error, _}, kanpan_thread:new(In#{~"dir" => ~"r/kanpan"}, operator, 1)),
+    ?assertMatch(
+        {error, _},
+        kanpan_thread:new(
+            #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57", ~"dir" => ~"/r"}, agent, 1
+        )
+    ),
     ?assertEqual({ok, T}, kanpan_thread:restore(kanpan_thread:fields(T))),
     ?assertMatch(#{goal := ~"CI is green"}, kanpan_thread:summary(T)),
     ?assertMatch(

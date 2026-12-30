@@ -73,9 +73,10 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   pairing codes are never written at all, and only the operator makes one.
 - Nothing an agent writes in a thread is sent into a session; only the
   operator's messages are, to the thread's own `to`. Keep `talk` passing.
-- Only the operator opens a goal, and its `to` is set only by the fleet,
-  from the session `shikisha flows` names for the goal's own conductor
-  flow. Keep `goal` passing.
+- Only the operator opens a goal, through `/api/goals`, and its `to` is set
+  only by the fleet, once, from the session `shikisha flows` names for a
+  `conduct` flow with the goal's flow id and directory. Keep `goal`
+  passing.
 - A push carries a count, never agent text. Push subscriptions go only to
   the browser push services in `kanpan_push`; keep `allowed_test_` passing.
 - The remote listener binds only an address in 100.64.0.0/10 on the named

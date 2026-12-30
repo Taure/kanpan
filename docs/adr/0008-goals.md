@@ -25,10 +25,16 @@ A goal is a thread of the operator's with a `goal`: what done means.
   spawn's is), and optional text. Everything is checked before kanpan runs
   `shikisha conduct DIR`, with no task: the conductor's first message is
   the thread's. The thread's `flow` is the conductor's flow.
-- The thread goes to the session `shikisha flows` names for that flow. The
-  fleet records it as `thread.routed` when it first reads it, or when it
-  changes, and only for an open goal. The first time, what the operator
-  wrote so far is sent there; a change sends only what comes after.
+- The thread goes to the session `shikisha flows` names for its own
+  conductor: a flow of kind `conduct` with the goal's flow id and the
+  goal's directory (`dir`, kept in the thread). The fleet records it as
+  `thread.routed` once, for an open goal that goes nowhere yet, and what
+  the operator wrote so far is sent there. It never moves after: shikisha
+  may give a flow's id to another flow after a restart.
+- An operator's message the deck stopped before it knew was delivered is
+  sent again when it starts: at least once, as a card's answer is.
+- `goal` and `dir` come only from `POST /api/goals`; `POST /api/threads`
+  refuses them.
 - The conductor answers in the thread as any agent does, naming its
   session. Nothing it writes reaches a session (ADR 0007).
 - The goal's view lists the conductor's flow and every flow whose `parent`

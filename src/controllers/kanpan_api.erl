@@ -111,7 +111,11 @@ act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id)
 
 -spec open_thread(cowboy_req:req()) -> tuple().
 open_thread(Req) ->
-    with_body(Req, fun(Body) -> thread_reply(kanpan_deck:thread_open(Body, role(Req)), 201) end).
+    with_body(Req, fun
+        (#{~"goal" := _}) -> fail(400, ~"a goal is opened with /api/goals");
+        (#{~"dir" := _}) -> fail(400, ~"a goal is opened with /api/goals");
+        (Body) -> thread_reply(kanpan_deck:thread_open(Body, role(Req)), 201)
+    end).
 
 -spec goal(cowboy_req:req()) -> tuple().
 goal(Req) ->
