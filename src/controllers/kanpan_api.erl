@@ -14,6 +14,7 @@ on the remote listener only.
     state/1,
     wait/1,
     stats/1,
+    brief/1,
     ask/1,
     card/1,
     act/1,
@@ -57,6 +58,15 @@ stats(Req) ->
     operator(Req, fun() ->
         case kanpan_deck:stats() of
             {ok, Kinds} -> {json, 200, #{}, #{kinds => Kinds}};
+            {error, _} -> fail(500, ~"the journal could not be read")
+        end
+    end).
+
+-spec brief(cowboy_req:req()) -> tuple().
+brief(Req) ->
+    operator(Req, fun() ->
+        case kanpan_deck:brief(int(qs(~"since", Req), 0)) of
+            {ok, Brief} -> {json, 200, #{}, Brief};
             {error, _} -> fail(500, ~"the journal could not be read")
         end
     end).

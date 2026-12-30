@@ -21,6 +21,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
     <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
+    <button role="tab" data-tab="done">Done</button>
     <button role="tab" data-tab="log">Log</button>
   </nav>
 </header>
@@ -50,6 +51,17 @@
         <span class="hint" id="spawn-msg"></span>
       </form>
     </details>
+  </section>
+
+  <section id="tab-done" class="tab">
+    <div class="spans" role="group">
+      <button type="button" data-since="look" class="on">Since last look</button>
+      <button type="button" data-since="day">24 h</button>
+      <button type="button" data-since="week">7 days</button>
+    </div>
+    <p class="hint" id="done-since"></p>
+    <div id="done-counts" class="counts"></div>
+    <div id="done-items"></div>
   </section>
 
   <section id="tab-log" class="tab">

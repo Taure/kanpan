@@ -14,7 +14,7 @@ never reported are run again: delivery is at least once.
 
 -export([start_link/0, start_link/1]).
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
--export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0]).
+-export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -118,6 +118,14 @@ journal is read in the caller, so a long file never holds up the deck.
 stats() ->
     case kanpan_journal:events(call(path)) of
         {ok, Events} -> {ok, kanpan_stats:kinds(Events)};
+        {error, _} = E -> E
+    end.
+
+-doc "What got done since `Since` (milliseconds), read from the journal.".
+-spec brief(integer()) -> {ok, map()} | {error, term()}.
+brief(Since) ->
+    case kanpan_journal:events(call(path)) of
+        {ok, Events} -> {ok, kanpan_brief:brief(Events, Since)};
         {error, _} = E -> E
     end.
 

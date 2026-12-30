@@ -25,6 +25,9 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   from the journal: counts, median time to decide, how often the pick was
   the recommended one or came in under two seconds. Operator-only
   `GET /api/stats`, read when the Log tab opens, never on the live loop.
+- `kanpan_brief`: pure. What moved between two reads of `shikisha flows`,
+  as `flow.*` journal events, and the brief read back from them. Operator-only
+  `GET /api/brief`, read when the Done tab opens.
 - `kanpan_feed`: a counter screens long-poll on; they read the whole state
   again when it moves.
 - `kanpan_config`: the directory, tokens, device tokens, spawn roots, port,

@@ -40,6 +40,7 @@ An agent may propose spawns, within limits: it names its own live session in
 -type data() :: #{
     sessions := [kanpan_shikisha:session()],
     flows := [kanpan_shikisha:flow()],
+    told := #{pos_integer() => kanpan_brief:view()} | undefined,
     seen := #{pos_integer() => {non_neg_integer(), integer()}},
     asked := #{binary() => true},
     error := binary() | undefined,
@@ -304,6 +305,7 @@ init([]) ->
     {ok, #{
         sessions => [],
         flows => [],
+        told => undefined,
         seen => #{},
         asked => #{},
         error => undefined,
@@ -356,7 +358,7 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
             Changed =
                 Sessions =/= maps:get(sessions, D) orelse Fs =/= OldFlows orelse
                     maps:get(error, D) =/= undefined,
-            D2 = sync(Sessions, Fs, Before, D1#{sessions := Sessions, flows := Fs}),
+            D2 = told(Fs, sync(Sessions, Fs, Before, D1#{sessions := Sessions, flows := Fs})),
             Changed andalso kanpan_feed:bump(),
             D2;
         {{error, Reason}, _} ->
@@ -364,6 +366,21 @@ read(#{ticks := Ticks, flows := OldFlows} = D) ->
         {_, {error, Reason}} ->
             failed(Reason, D#{ticks := Ticks + 1})
     end.
+
+%% What moved among the flows goes into the journal, for the brief. When an
+%% event cannot be written, the next look compares from the last told one.
+told(Flows, D) ->
+    {Now, Events} = kanpan_brief:changes(maps:get(told, D, undefined), Flows),
+    case recorded(Events) of
+        true -> D#{told => Now};
+        false -> D
+    end.
+
+-spec recorded([kanpan_state:event()]) -> boolean().
+recorded([]) ->
+    true;
+recorded([E | Rest]) ->
+    kanpan_deck:record(E) =:= ok andalso recorded(Rest).
 
 failed(Reason, #{error := Old} = D) ->
     Old =/= Reason andalso ?LOG_WARNING(#{msg => ~"cannot read the fleet", reason => Reason}),

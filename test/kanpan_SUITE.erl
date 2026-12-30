@@ -14,6 +14,7 @@
     permission/1,
     gate/1,
     ordered/1,
+    done/1,
     spawn/1,
     reaper/1,
     lineage/1,
@@ -38,6 +39,7 @@ all() ->
         permission,
         gate,
         ordered,
+        done,
         spawn,
         reaper,
         lineage,
@@ -468,6 +470,43 @@ ordered(Config) ->
     {200, _} = post(operator, card(Gate, "pick"), #{choice => ~"Merge"}),
     wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"flow merge 22") =/= nomatch end),
     ok = file:write_file(filename:join(Fake, "flows"), <<>>).
+
+%% What flows did reaches the brief: a flow seen at work, then merged by a
+%% standing order, and the brief is the operator's alone.
+done(Config) ->
+    Flows = filename:join(?config(fake, Config), "flows"),
+    ok = file:write_file(
+        Flows,
+        ~"30\tauthoring\t1\t-\t/r/kura\tpi\tvibe\t/r/f\tbuild\t-\t-\t1\t0.10\t60\tsmall\tm\tm\t10\t-\n"
+    ),
+    %% The fleet's first read after a start only learns where flows stand, so
+    %% the case waits until it has seen flow 30 before moving it.
+    _ = wait_until(fun kanpan_fleet:snapshot/0, fun(#{flows := Fs}) ->
+        lists:any(fun(#{id := Id}) -> Id =:= 30 end, Fs)
+    end),
+    ok = file:write_file(
+        Flows,
+        ~"30\tdone\t1\tmerged\t/r/kura\tpi\tvibe\t/r/f\tbuild\tflow/30\thttps://github.com/o/r/pull/30\t4\t0.50\t60\tsmall\tm\tm\t10\tby:docs\n"
+    ),
+    [~"ended", ~"shipped" | _] =
+        wait_until(fun() -> brief(30) end, fun(Is) -> lists:member(~"ended", Is) end),
+    {200, #{~"counts" := #{~"by_order" := ByOrder}, ~"items" := [Last | _]}} =
+        get(operator, "/api/brief?since=0"),
+    true = ByOrder >= 1,
+    #{
+        ~"what" := ~"ended",
+        ~"reason" := ~"merged",
+        ~"order" := ~"docs",
+        ~"pr" := ~"https://github.com/o/r/pull/30"
+    } =
+        Last,
+    {200, #{~"items" := []}} = get(operator, "/api/brief?since=99999999999999"),
+    {403, _} = get(agent, "/api/brief"),
+    ok = file:write_file(Flows, <<>>).
+
+brief(Flow) ->
+    {200, #{~"items" := Items}} = get(operator, "/api/brief?since=0"),
+    [W || #{~"flow" := F, ~"what" := W} <- Items, F =:= Flow].
 
 spawn(Config) ->
     Root = list_to_binary(?config(root, Config)),

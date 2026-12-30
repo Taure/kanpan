@@ -146,3 +146,16 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 .stats th, .stats td { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--line); }
 .stats th:first-child, .stats td:first-child { text-align: left; }
 .stats th { color: var(--dim); font-weight: normal; }
+
+.spans { display: flex; gap: 6px; margin: 4px 0 8px; }
+.spans button { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 999px; padding: 4px 12px; font: inherit; cursor: pointer; }
+.spans button.on { color: var(--text); border-color: var(--dim); }
+.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 8px 0 16px; }
+.tally { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.tally .n { font-size: 1.5rem; font-weight: 600; }
+.tally.zero { opacity: 0.5; }
+.done-item { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; }
+.done-item.good { border-left-color: var(--go); }
+.done-item.bad { border-left-color: var(--stop); }
+.done-item .meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.8rem; color: var(--dim); margin-bottom: 4px; }
+.done-item a { color: var(--info); font-size: 0.9rem; word-break: break-all; }
