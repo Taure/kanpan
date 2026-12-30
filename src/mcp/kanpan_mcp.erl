@@ -103,7 +103,7 @@ id(_) ->
 -spec from(map()) -> {ok, binary()} | {error, binary()}.
 from(#{~"from" := F}) when is_integer(F), F > 0 -> {ok, integer_to_binary(F)};
 from(#{~"from" := F}) when is_binary(F), F =/= <<>> -> {ok, F};
-from(_) -> {error, ~"from is required: your session id"}.
+from(_) -> {error, ~"from is required: your session id, or @NAME"}.
 
 -doc "A text argument that is not empty.".
 -spec text(binary(), map()) -> {ok, binary()} | {error, binary()}.

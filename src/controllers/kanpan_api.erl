@@ -165,38 +165,44 @@ fleet(_Req) ->
 
 -spec new(cowboy_req:req()) -> tuple().
 new(Req) ->
-    with_body(Req, fun(Body) ->
-        case role(Req) of
-            operator ->
-                case kanpan_fleet:spawn_now(Body) of
-                    {ok, CardId} -> {json, 202, #{}, #{card => CardId}};
-                    {error, Reason} -> fail(400, Reason)
-                end;
-            agent ->
-                case from(Body) of
-                    {ok, From} -> card_reply(kanpan_fleet:propose_spawn(Body, From), 201);
-                    error -> fail(400, ~"an agent names itself in from")
-                end
-        end
+    with_body(Req, fun(In) ->
+        spoken(Req, In, fun(Body) -> start(Req, Body) end)
     end).
+
+start(Req, Body) ->
+    case role(Req) of
+        operator ->
+            case kanpan_fleet:spawn_now(Body) of
+                {ok, CardId} -> {json, 202, #{}, #{card => CardId}};
+                {error, Reason} -> fail(400, Reason)
+            end;
+        agent ->
+            case from(Body) of
+                {ok, From} -> card_reply(kanpan_fleet:propose_spawn(Body, From), 201);
+                error -> fail(400, ~"an agent names itself in from")
+            end
+    end.
 
 -spec retire(cowboy_req:req()) -> tuple().
 retire(#{bindings := #{~"id" := Sid}} = Req) ->
     session(Sid, fun(N) ->
-        with_body(Req, fun(Body) ->
-            case role(Req) of
-                operator ->
-                    done(kanpan_fleet:retire_now(N));
-                agent ->
-                    case {from(Body), maps:get(~"reason", Body, ~"done")} of
-                        {{ok, From}, Reason} when is_binary(Reason) ->
-                            card_reply(kanpan_fleet:propose_retire(N, From, Reason), 201);
-                        _ ->
-                            fail(400, ~"an agent names itself in from, and reason is text")
-                    end
-            end
+        with_body(Req, fun(In) ->
+            spoken(Req, In, fun(Body) -> retire(Req, N, Body) end)
         end)
     end).
+
+retire(Req, N, Body) ->
+    case role(Req) of
+        operator ->
+            done(kanpan_fleet:retire_now(N));
+        agent ->
+            case {from(Body), maps:get(~"reason", Body, ~"done")} of
+                {{ok, From}, Reason} when is_binary(Reason) ->
+                    card_reply(kanpan_fleet:propose_retire(N, From, Reason), 201);
+                _ ->
+                    fail(400, ~"an agent names itself in from, and reason is text")
+            end
+    end.
 
 -spec send(cowboy_req:req()) -> tuple().
 send(#{bindings := #{~"id" := Sid}} = Req) ->

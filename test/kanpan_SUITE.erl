@@ -358,6 +358,8 @@ named(_Config) ->
     {403, _} = Post("/api/goals", #{title => ~"G", goal => ~"x", dir => ~"/tmp"}),
     {403, _} = Post("/api/cards/" ++ binary_to_list(Card) ++ "/pick", #{choice => 0}),
     {403, _} = post(agent, "/api/fleet/57/charter", #{charter => ~"x", from => ~"lab"}),
+    {403, _} = post(agent, "/api/fleet/spawn", #{dir => ~"/tmp", task => ~"x", from => ~"@lab"}),
+    {403, _} = post(agent, "/api/fleet/57/retire", #{from => ~"lab"}),
     403 = wire(get, "/api/cards/../fleet", Token),
     403 = wire(get, "/api/threads/./../fleet", Token),
     405 = wire(get, "/api/cards/%2e%2e/fleet", Token),
