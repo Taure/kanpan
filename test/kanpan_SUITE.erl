@@ -15,6 +15,7 @@
     gate/1,
     ordered/1,
     done/1,
+    talk/1,
     spawn/1,
     reaper/1,
     lineage/1,
@@ -40,6 +41,7 @@ all() ->
         gate,
         ordered,
         done,
+        talk,
         spawn,
         reaper,
         lineage,
@@ -503,6 +505,67 @@ done(Config) ->
     {200, #{~"items" := []}} = get(operator, "/api/brief?since=99999999999999"),
     {403, _} = get(agent, "/api/brief"),
     ok = file:write_file(Flows, <<>>).
+
+%% A thread: an agent opens one to its session and waits; the operator's
+%% answer goes into that session and wakes it. Agents speak only in their
+%% own threads, never mark them read, and the operator closes them.
+talk(_Config) ->
+    {201, #{~"id" := Id, ~"count" := 1, ~"unread" := 1}} =
+        post(agent, "/api/threads", #{
+            title => ~"Stuck on the schema", text => ~"Which table?", from => ~"57", to => 57
+        }),
+    Path = "/api/threads/" ++ binary_to_list(Id),
+    {400, _} = post(agent, "/api/threads", #{title => ~"T", text => ~"x", from => ~"57", to => 58}),
+    #{~"deck" := #{~"threads" := [#{~"id" := Id, ~"unread" := 1}]}} = state(),
+    Self = self(),
+    Waiter = spawn_link(fun() ->
+        _ = inets:start(httpc, [{profile, listener}]),
+        put(profile, listener),
+        Self ! {heard, get(agent, Path ++ "?after=1&wait=15")}
+    end),
+    timer:sleep(100),
+    {400, #{~"error" := Refused}} = post(agent, Path ++ "/say", #{text => ~"me too", from => ~"58"}),
+    {_, _} = binary:match(Refused, ~"speaks only"),
+    {200, #{~"count" := 2}} = post(agent, Path ++ "/say", #{text => ~"Still here", from => ~"57"}),
+    {200, #{~"count" := 3, ~"messages" := [#{~"n" := 3, ~"from" := ~"operator"}]}} =
+        post(operator, Path ++ "/say", #{text => ~"Use the jobs table"}),
+    receive
+        {heard, {200, #{~"messages" := Heard}}} ->
+            [~"57", ~"operator"] = [F || #{~"from" := F} <- Heard]
+    after 10000 -> ct:fail({no_answer, Waiter})
+    end,
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"Use the jobs table") =/= nomatch end),
+    {_, _} = binary:match(log(), <<"kanpan thread say ", Id/binary, " --from 57">>),
+    nomatch = binary:match(log(), ~"Stuck on the schema"),
+    wait_until(
+        fun() -> get(operator, Path) end,
+        fun({200, #{~"messages" := Ms}}) ->
+            [~"sent"] =:= [D || #{~"from" := ~"operator", ~"delivery" := D} <- Ms]
+        end
+    ),
+    {403, _} = post(agent, Path ++ "/read", #{n => 3}),
+    {200, #{~"read" := 3, ~"unread" := 0}} = post(operator, Path ++ "/read", #{n => 99}),
+    {400, _} = post(agent, Path ++ "/close", #{from => ~"58"}),
+    {200, #{~"status" := ~"closed"}} = post(operator, Path ++ "/close", #{}),
+    {400, _} = post(agent, Path ++ "/say", #{text => ~"late", from => ~"57"}),
+    {200, #{~"status" := ~"closed"}} = get(agent, Path ++ "?after=3&wait=5"),
+    {404, _} = get(agent, "/api/threads/0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"),
+    {201, #{~"id" := Mine, ~"from" := ~"operator", ~"to" := 57}} =
+        post(operator, "/api/threads", #{title => ~"Next", text => ~"Start the migration", to => 57}),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"Start the migration") =/= nomatch end),
+    {200, #{~"count" := 2}} =
+        post(agent, "/api/threads/" ++ binary_to_list(Mine) ++ "/say", #{
+            text => ~"On it", from => ~"57"
+        }),
+    {_, _} = binary:match(log(), ~"(Next)"),
+    MinePath = "/api/threads/" ++ binary_to_list(Mine) ++ "/close",
+    {400, _} = post(agent, MinePath, #{from => ~"operator"}),
+    {400, _} = post(agent, MinePath, #{from => ~"57"}),
+    {200, #{~"status" := ~"closed"}} = post(operator, MinePath, #{}).
+
+state() ->
+    {200, S} = get(operator, "/api/state"),
+    S.
 
 brief(Flow) ->
     {200, #{~"items" := Items}} = get(operator, "/api/brief?since=0"),

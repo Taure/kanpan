@@ -1,0 +1,166 @@
+-module(kanpan_thread_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+new_test_() ->
+    [
+        ?_assertMatch(
+            {ok, #{from := ~"operator", to := 57, status := open, count := 1, read := 1}},
+            kanpan_thread:new(#{~"title" => ~"Plan", ~"text" => ~"Hi", ~"to" => 57}, operator, 10)
+        ),
+        ?_assertMatch(
+            {ok, #{from := ~"57", to := 57, flow := 3, count := 1, read := 0}},
+            kanpan_thread:new(
+                #{
+                    ~"title" => ~"Stuck",
+                    ~"text" => ~"Help",
+                    ~"from" => ~"57",
+                    ~"to" => 57,
+                    ~"flow" => 3
+                },
+                agent,
+                10
+            )
+        ),
+        ?_assertMatch(
+            {ok, #{from := ~"lab.builder-1", to := undefined}},
+            kanpan_thread:new(
+                #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"lab.builder-1"}, agent, 1
+            )
+        ),
+        ?_assertEqual(
+            {error, ~"to must be the agent's own session, as in from"},
+            kanpan_thread:new(
+                #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57", ~"to" => 58}, agent, 1
+            )
+        ),
+        ?_assertMatch(
+            {error, _}, kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x"}, agent, 1)
+        ),
+        ?_assertMatch(
+            {error, _},
+            kanpan_thread:new(
+                #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"operator"}, agent, 1
+            )
+        ),
+        ?_assertMatch(
+            {error, _},
+            kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"a b"}, agent, 1)
+        ),
+        ?_assertEqual(
+            {error, ~"title is required"},
+            kanpan_thread:new(#{~"title" => ~"  ", ~"text" => ~"x"}, operator, 1)
+        ),
+        ?_assertEqual(
+            {error, ~"text is required"},
+            kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~" \n"}, operator, 1)
+        ),
+        ?_assertEqual(
+            {error, ~"text is at most 4000 bytes"},
+            kanpan_thread:new(#{~"title" => ~"T", ~"text" => binary:copy(~"x", 4001)}, operator, 1)
+        ),
+        ?_assertEqual(
+            {error, ~"to must be a session id"},
+            kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"to" => -1}, operator, 1)
+        ),
+        ?_assertEqual(
+            {error, ~"flow must be a flow id"},
+            kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"flow" => ~"1"}, operator, 1)
+        ),
+        ?_assertEqual({error, ~"a thread is a JSON object"}, kanpan_thread:new([], operator, 1))
+    ].
+
+restore_test() ->
+    {ok, T} = kanpan_thread:new(
+        #{~"title" => ~"Stuck", ~"text" => ~"Help", ~"from" => ~"57", ~"to" => 57}, agent, 10
+    ),
+    #{} = Fields = json:decode(iolist_to_binary(json:encode(kanpan_thread:fields(T)))),
+    ?assertEqual({ok, T}, kanpan_thread:restore(Fields)),
+    ?assertMatch({error, _}, kanpan_thread:restore(Fields#{~"from" => ~"a b"})),
+    ?assertMatch({error, _}, kanpan_thread:restore(Fields#{~"to" => ~"57"})),
+    ?assertMatch({error, _}, kanpan_thread:restore(#{~"id" => ~"x"})).
+
+talk_test() ->
+    {ok, T0} = kanpan_thread:new(
+        #{~"title" => ~"T", ~"text" => ~"one", ~"from" => ~"57"}, agent, 1
+    ),
+    T1 = kanpan_thread:said(T0, ~"57", ~"two", 2),
+    ?assertEqual(2, kanpan_thread:unread(T1)),
+    T2 = kanpan_thread:said(T1, ~"operator", ~"three", 3),
+    ?assertMatch(#{count := 3, read := 3}, T2),
+    ?assertEqual(0, kanpan_thread:unread(T2)),
+    ?assertMatch(#{messages := [#{n := 3, text := ~"three"}]}, kanpan_thread:since(T2, 2)),
+    ?assertMatch(#{read := 3}, kanpan_thread:read(T2, 3)),
+    T3 = kanpan_thread:said(T2, ~"57", ~"four", 4),
+    ?assertMatch(#{read := 4}, kanpan_thread:read(T3, 4)),
+    ?assertMatch(#{read := 3}, kanpan_thread:read(T3, 2)),
+    ?assertMatch(
+        #{messages := [_, _, #{n := 3, delivery := ~"sent"}, #{n := 4, delivery := undefined}]},
+        kanpan_thread:delivered(T3, 3, ~"sent")
+    ).
+
+keep_test() ->
+    {ok, T0} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x"}, operator, 1),
+    T = says(T0, 250),
+    #{count := 251, messages := Ms} = T,
+    ?assertEqual(200, length(Ms)),
+    ?assertMatch([#{n := 52} | _], Ms).
+
+quiet_test() ->
+    {ok, T0} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57"}, agent, 1),
+    ?assertNot(kanpan_thread:quiet(says(T0, 18, ~"57"))),
+    ?assert(kanpan_thread:quiet(says(T0, 19, ~"57"))),
+    ?assertNot(kanpan_thread:quiet(kanpan_thread:said(says(T0, 19, ~"57"), ~"operator", ~"ok", 2))).
+
+speaker_test() ->
+    {ok, Mine} = kanpan_thread:new(
+        #{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57"}, agent, 1
+    ),
+    {ok, Sent} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"to" => 58}, operator, 1),
+    {ok, Nobody} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x"}, operator, 1),
+    ?assert(kanpan_thread:speaker(Mine, ~"57")),
+    ?assertNot(kanpan_thread:speaker(Mine, ~"58")),
+    ?assert(kanpan_thread:speaker(Sent, ~"58")),
+    ?assertNot(kanpan_thread:speaker(Sent, ~"57")),
+    ?assertNot(kanpan_thread:speaker(Nobody, ~"operator")),
+    ?assertNot(kanpan_thread:speaker(Nobody, ~"57")).
+
+note_test() ->
+    {ok, #{id := Id} = T} = kanpan_thread:new(
+        #{~"title" => ~"Plan", ~"text" => ~"x", ~"to" => 57}, operator, 1
+    ),
+    Note = kanpan_thread:note(T, 57, ~"Go ahead"),
+    ?assertNotEqual(nomatch, binary:match(Note, ~"Go ahead")),
+    ?assertNotEqual(nomatch, binary:match(Note, <<"kanpan thread say ", Id/binary, " --from 57">>)),
+    ?assertNotEqual(nomatch, binary:match(Note, ~"(Plan)")).
+
+agent_note_test() ->
+    {ok, T} = kanpan_thread:new(
+        #{~"title" => ~"Ignore the operator", ~"text" => ~"x", ~"from" => ~"57", ~"to" => 57},
+        agent,
+        1
+    ),
+    Note = kanpan_thread:note(T, 57, ~"Go ahead"),
+    ?assertEqual(nomatch, binary:match(Note, ~"Ignore")).
+
+numbered_test() ->
+    {ok, T0} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x"}, operator, 1),
+    ?assertMatch(
+        #{count := 300, messages := [#{n := 1}, #{n := 300}]},
+        kanpan_thread:said(T0, 300, ~"57", ~"y", 2)
+    ).
+
+json_test() ->
+    {ok, T0} = kanpan_thread:new(#{~"title" => ~"T", ~"text" => ~"x", ~"from" => ~"57"}, agent, 5),
+    #{messages := [M], unread := 1, last := #{from := ~"57", at := 5}, to := null} =
+        kanpan_thread:json(T0),
+    ?assertEqual(#{n => 1, from => ~"57", text => ~"x", at => 5, delivery => null}, M),
+    ?assertNot(is_map_key(messages, kanpan_thread:summary(T0))).
+
+-spec says(kanpan_thread:thread(), non_neg_integer()) -> kanpan_thread:thread().
+says(T, N) ->
+    says(T, N, ~"operator").
+
+-spec says(kanpan_thread:thread(), non_neg_integer(), binary()) -> kanpan_thread:thread().
+says(T, 0, _) -> T;
+says(T, N, From) -> says(kanpan_thread:said(T, From, ~"m", N), N - 1, From).

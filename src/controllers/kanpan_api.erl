@@ -2,8 +2,8 @@
 -moduledoc """
 The HTTP API. Every route is behind `kanpan_auth`; what a route lets an
 agent do is decided here from the role of its token. An agent can ask, read
-a card and wait for it, read the fleet, record a charter, and propose a
-spawn or a retirement. Picking a card, acting on the fleet directly and the
+a card and wait for it, open a thread and talk in its own (ADR 0007), read
+the fleet, record a charter, and propose a spawn or a retirement. Picking a card, acting on the fleet directly and the
 screen's own reads are the operator's, as are the push subscriptions.
 
 `POST /pair` takes no token: it trades a pairing code for a device token,
@@ -18,6 +18,9 @@ on the remote listener only.
     ask/1,
     card/1,
     act/1,
+    open_thread/1,
+    thread/1,
+    thread_act/1,
     fleet/1,
     new/1,
     retire/1,
@@ -103,6 +106,35 @@ act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id)
                 end,
             card_reply(Result, 200)
         end)
+    end).
+
+-spec open_thread(cowboy_req:req()) -> tuple().
+open_thread(Req) ->
+    with_body(Req, fun(Body) -> thread_reply(kanpan_deck:thread_open(Body, role(Req)), 201) end).
+
+-spec thread(cowboy_req:req()) -> tuple().
+thread(#{bindings := #{~"id" := Id}} = Req) when is_binary(Id) ->
+    After = int(qs(~"after", Req), 0),
+    case int(qs(~"wait", Req), 0) of
+        0 -> thread_reply(kanpan_deck:thread(Id, After), 200);
+        S -> thread_reply(kanpan_deck:thread_await(Id, After, min(S, 55) * 1000), 200)
+    end.
+
+-spec thread_act(cowboy_req:req()) -> tuple().
+thread_act(#{bindings := #{~"id" := Id, ~"action" := Action}} = Req) when is_binary(Id) ->
+    with_body(Req, fun(Body) ->
+        case {Action, role(Req)} of
+            {~"say", Who} ->
+                thread_reply(kanpan_deck:thread_say(Id, Body, Who), 200);
+            {~"close", Who} ->
+                thread_reply(kanpan_deck:thread_close(Id, Body, Who), 200);
+            {~"read", operator} ->
+                thread_reply(kanpan_deck:thread_read(Id, int(maps:get(~"n", Body, null), 0)), 200);
+            {~"read", agent} ->
+                fail(403, ~"this is the operator's");
+            _ ->
+                fail(404, ~"unknown action")
+        end
     end).
 
 -spec fleet(cowboy_req:req()) -> tuple().
@@ -283,6 +315,10 @@ from(#{~"from" := F}) when is_binary(F), F =/= <<>> ->
 from(_) ->
     error.
 
+thread_reply({ok, Thread}, Status) -> {json, Status, #{}, kanpan_thread:json(Thread)};
+thread_reply({error, ~"no such thread"}, _) -> fail(404, ~"no such thread");
+thread_reply({error, Reason}, _) -> fail(400, Reason).
+
 card_reply({ok, Card}, Status) -> {json, Status, #{}, kanpan_card:json(Card)};
 card_reply({error, ~"no such card"}, _) -> fail(404, ~"no such card");
 card_reply({error, Reason}, _) -> fail(400, Reason).
@@ -305,5 +341,7 @@ int(B, Default) when is_binary(B) ->
         {N, <<>>} when is_integer(N), N >= 0 -> N;
         _ -> Default
     end;
+int(N, _) when is_integer(N), N >= 0 ->
+    N;
 int(_, Default) ->
     Default.

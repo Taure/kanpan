@@ -15,6 +15,7 @@ never reported are run again: delivery is at least once.
 -export([start_link/0, start_link/1]).
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
 -export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
+-export([thread_open/2, thread_say/3, thread_read/2, thread_close/3, thread/2, thread_await/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -23,6 +24,8 @@ never reported are run again: delivery is at least once.
 -define(RECENT, 30).
 -define(MAX_AWAIT, 55000).
 -define(MAX_OPEN, 20).
+-define(MAX_THREADS, 100).
+-define(MAX_AGENT_THREADS, 10).
 
 -type data() :: #{
     journal := kanpan_journal:journal(),
@@ -31,6 +34,7 @@ never reported are run again: delivery is at least once.
     timers := #{binary() => reference()},
     running := #{reference() => binary()},
     waiters := #{binary() => [gen_server:from()]},
+    listeners := #{binary() => [{gen_server:from(), non_neg_integer()}]},
     grace := non_neg_integer()
 }.
 
@@ -129,6 +133,48 @@ brief(Since) ->
         {error, _} = E -> E
     end.
 
+-doc """
+Open a thread (ADR 0007): an agent's, naming itself in `from`, or the
+operator's, whose messages go to the session in `to`.
+""".
+-spec thread_open(dynamic(), operator | agent) ->
+    {ok, kanpan_thread:thread()} | {error, binary()}.
+thread_open(In, Who) ->
+    told(gen_server:call(?MODULE, {thread_open, In, Who})).
+
+-doc "Say something in a thread: the operator, or an agent that may speak in it.".
+-spec thread_say(binary(), dynamic(), operator | agent) ->
+    {ok, kanpan_thread:thread()} | {error, binary()}.
+thread_say(Id, In, Who) ->
+    told(gen_server:call(?MODULE, {thread_say, Id, In, Who})).
+
+-doc "The operator has read the thread up to message `N`.".
+-spec thread_read(binary(), non_neg_integer()) ->
+    {ok, kanpan_thread:thread()} | {error, binary()}.
+thread_read(Id, N) ->
+    told(gen_server:call(?MODULE, {thread_read, Id, N})).
+
+-doc "Close a thread: the operator, or the agent that opened it.".
+-spec thread_close(binary(), dynamic(), operator | agent) ->
+    {ok, kanpan_thread:thread()} | {error, binary()}.
+thread_close(Id, In, Who) ->
+    told(gen_server:call(?MODULE, {thread_close, Id, In, Who})).
+
+-doc "The thread with the messages after `After`.".
+-spec thread(binary(), non_neg_integer()) -> {ok, kanpan_thread:thread()} | {error, binary()}.
+thread(Id, After) ->
+    told(gen_server:call(?MODULE, {thread, Id, After})).
+
+-doc """
+The thread with the messages after `After`, once the operator has said
+something past it or closed it, or as it stands after `Ms` (at most 55 s).
+""".
+-spec thread_await(binary(), non_neg_integer(), non_neg_integer()) ->
+    {ok, kanpan_thread:thread()} | {error, binary()}.
+thread_await(Id, After, Ms) ->
+    Limit = min(Ms, ?MAX_AWAIT),
+    told(gen_server:call(?MODULE, {thread_await, Id, After, Limit}, Limit + 5000)).
+
 -doc "Journal an event that is not about a card, such as a charter.".
 -spec record(map()) -> ok | {error, term()}.
 record(Event) ->
@@ -145,6 +191,9 @@ charters() ->
 -spec call(term()) -> dynamic().
 call(Request) ->
     gen_server:call(?MODULE, Request).
+
+told({ok, #{id := _, messages := _} = Thread}) -> {ok, Thread};
+told({error, Reason}) when is_binary(Reason) -> {error, Reason}.
 
 reply({ok, #{id := _} = Card}) -> {ok, Card};
 reply({error, Reason}) when is_binary(Reason) -> {error, Reason}.
@@ -165,6 +214,7 @@ init(Path) ->
                 timers => #{},
                 running => #{},
                 waiters => #{},
+                listeners => #{},
                 grace => grace()
             },
             Data1 = rearm(Data0),
@@ -332,11 +382,12 @@ handle_call(snapshot, _From, #{state := S, journal := #{seq := Seq}} = D) ->
             seq => Seq,
             cards => [kanpan_card:json(C) || C <- kanpan_state:open(S)],
             recent => [kanpan_card:json(C) || C <- Recent],
-            charters => Charters
+            charters => Charters,
+            threads => [kanpan_thread:summary(T) || T <- kanpan_state:threads(S)]
         },
         D};
 handle_call({record, #{~"type" := Type} = Event}, _From, D) when is_binary(Type) ->
-    case binary:match(Type, ~"card.") of
+    case binary:match(Type, [~"card.", ~"thread."]) of
         {0, _} ->
             {reply, {error, not_a_record}, D};
         _ ->
@@ -344,6 +395,101 @@ handle_call({record, #{~"type" := Type} = Event}, _From, D) when is_binary(Type)
                 {ok, D1} -> {reply, ok, D1};
                 {error, _} = E -> {reply, E, D}
             end
+    end;
+handle_call({thread_open, In, Who}, _From, #{state := S} = D) when
+    Who =:= operator; Who =:= agent
+->
+    Open = [F || #{status := open, from := F} <- kanpan_state:threads(S), F =/= ~"operator"],
+    case kanpan_thread:new(In, Who, ms()) of
+        {ok, #{from := From} = Thread} ->
+            Mine = length([F || F <- Open, F =:= From]),
+            if
+                Who =:= agent, length(Open) >= ?MAX_THREADS ->
+                    {reply, {error, ~"too many threads are open"}, D};
+                Who =:= agent, Mine >= ?MAX_AGENT_THREADS ->
+                    {reply, {error, ~"this agent has too many open threads"}, D};
+                true ->
+                    opened_thread(Thread, Who, D)
+            end;
+        {error, _} = E ->
+            {reply, E, D}
+    end;
+handle_call({thread_say, Id, In, Who}, _From, #{state := S} = D) when is_binary(Id), is_map(In) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{status := open} = T} ->
+            case {kanpan_thread:text(maps:get(~"text", In, null)), speaker(T, In, Who)} of
+                {{ok, Text}, {ok, From}} ->
+                    Event = #{
+                        ~"type" => ~"thread.said",
+                        ~"thread" => Id,
+                        ~"n" => maps:get(count, T) + 1,
+                        ~"from" => From,
+                        ~"text" => Text
+                    },
+                    case append(Event, D) of
+                        {ok, D1} ->
+                            {ok, #{count := N}} = kanpan_state:thread(Id, state(D1)),
+                            {reply, thread_now(Id, N - 1, D1), spoke(Id, N, Who, D1)};
+                        {error, _} = E ->
+                            {reply, E, D}
+                    end;
+                {{error, _} = E, _} ->
+                    {reply, E, D};
+                {_, {error, _} = E} ->
+                    {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, {error, ~"the thread is closed"}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such thread"}, D}
+    end;
+handle_call({thread_read, Id, N}, _From, #{state := S} = D) when is_binary(Id), is_integer(N) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{read := R, count := C}} when N > R, R < C ->
+            case append(#{~"type" => ~"thread.read", ~"thread" => Id, ~"n" => min(N, C)}, D) of
+                {ok, D1} -> {reply, thread_now(Id, N, D1), D1};
+                {error, _} = E -> {reply, E, D}
+            end;
+        {ok, _} ->
+            {reply, thread_now(Id, N, D), D};
+        {error, not_found} ->
+            {reply, {error, ~"no such thread"}, D}
+    end;
+handle_call({thread_close, Id, In, Who}, _From, #{state := S} = D) when is_binary(Id) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{status := open, from := Opener}} ->
+            case Who =:= operator orelse (Opener =/= ~"operator" andalso opener(In, Opener)) of
+                true ->
+                    case append(#{~"type" => ~"thread.closed", ~"thread" => Id}, D) of
+                        {ok, D1} -> {reply, thread_now(Id, 0, D1), heard(Id, D1)};
+                        {error, _} = E -> {reply, E, D}
+                    end;
+                false ->
+                    {reply,
+                        {error, ~"only the operator or the agent that opened it closes a thread"},
+                        D}
+            end;
+        {ok, _} ->
+            {reply, {error, ~"the thread is closed"}, D};
+        {error, not_found} ->
+            {reply, {error, ~"no such thread"}, D}
+    end;
+handle_call({thread, Id, After}, _From, D) when is_binary(Id), is_integer(After) ->
+    {reply, thread_now(Id, After, D), D};
+handle_call({thread_await, Id, After, Limit}, From, #{state := S, listeners := Ls} = D) when
+    is_binary(Id), is_integer(After), is_integer(Limit), Limit >= 0
+->
+    case kanpan_state:thread(Id, S) of
+        {ok, T} ->
+            case answered(T, After) of
+                true ->
+                    {reply, thread_now(Id, After, D), D};
+                false ->
+                    erlang:send_after(Limit, self(), {thread_timeout, Id, From}),
+                    {noreply, D#{listeners := Ls#{Id => [{From, After} | maps:get(Id, Ls, [])]}}}
+            end;
+        {error, not_found} ->
+            {reply, {error, ~"no such thread"}, D}
     end;
 handle_call(charters, _From, #{state := S} = D) ->
     {reply, kanpan_state:charters(S), D};
@@ -423,6 +569,23 @@ handle_info({await_timeout, Id, From}, #{waiters := Ws, state := S} = D) when is
                     {noreply, D}
             end
     end;
+handle_info({thread_sent, Id, N, Delivery}, D) when
+    is_binary(Id), is_integer(N), is_binary(Delivery)
+->
+    Event = #{~"type" => ~"thread.delivered", ~"thread" => Id, ~"n" => N, ~"delivery" => Delivery},
+    case append(Event, D) of
+        {ok, D1} -> {noreply, D1};
+        {error, _} -> {noreply, D}
+    end;
+handle_info({thread_timeout, Id, From}, #{listeners := Ls} = D) when is_binary(Id) ->
+    case [L || {F, _} = L <- maps:get(Id, Ls, []), F =:= From] of
+        [{Waiter, After} | _] ->
+            gen_server:reply(Waiter, thread_now(Id, After, D)),
+            Left = [L || {F, _} = L <- maps:get(Id, Ls, []), F =/= From],
+            {noreply, D#{listeners := listening(Id, Left, Ls)}};
+        [] ->
+            {noreply, D}
+    end;
 handle_info(_, D) ->
     {noreply, D}.
 
@@ -453,7 +616,7 @@ new_card(In, Act, #{state := S} = D) ->
 opened(#{id := Id} = Card, D) ->
     case append(#{~"type" => ~"card.opened", ~"card" => kanpan_card:fields(Card)}, D) of
         {ok, #{state := S1} = D1} ->
-            kanpan_push:opened(length(kanpan_state:open(S1))),
+            push(S1),
             {reply, current(Id, D1), D1};
         {error, _} = E ->
             {reply, E, D}
@@ -470,6 +633,80 @@ simple(Id, Status, Type, #{state := S} = D) ->
             {reply, {error, ~"the card is not open"}, D};
         {error, not_found} ->
             {reply, {error, ~"no such card"}, D}
+    end.
+
+opened_thread(#{id := Id} = Thread, Who, D) ->
+    Event = #{~"type" => ~"thread.opened", ~"thread" => kanpan_thread:fields(Thread)},
+    case append(Event, D) of
+        {ok, D1} -> {reply, thread_now(Id, 0, D1), spoke(Id, 1, Who, D1)};
+        {error, _} = E -> {reply, E, D}
+    end.
+
+push(S) ->
+    kanpan_push:opened(length(kanpan_state:open(S)), kanpan_state:unread(S)).
+
+state(#{state := S}) -> S.
+
+%% Who speaks: the operator, or an agent named in `from` that may speak in
+%% the thread and has not said too much since the operator last did.
+speaker(_, _, operator) ->
+    {ok, ~"operator"};
+speaker(T, In, agent) ->
+    From = maps:get(~"from", In, null),
+    case is_binary(From) andalso kanpan_thread:speaker(T, From) of
+        false ->
+            {error, ~"an agent speaks only in a thread it opened or one sent to its session"};
+        true ->
+            case kanpan_thread:quiet(T) of
+                true -> {error, ~"wait for the operator: 20 messages are unanswered"};
+                false -> {ok, From}
+            end
+    end.
+
+%% After message `N`: an agent's makes a push, the operator's goes to the
+%% thread's session and wakes the agents waiting on the thread.
+spoke(_Id, _N, agent, #{state := S} = D) ->
+    push(S),
+    D;
+spoke(Id, N, operator, #{state := S} = D) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, #{to := To, messages := Ms} = T} when is_integer(To) ->
+            case [Text || #{n := K, text := Text} <- Ms, K =:= N] of
+                [Text | _] ->
+                    _ = spawn(kanpan_act, say, [self(), Id, N, To, kanpan_thread:note(T, To, Text)]),
+                    ok;
+                [] ->
+                    ok
+            end;
+        _ ->
+            ok
+    end,
+    heard(Id, D).
+
+opener(#{~"from" := F}, F) -> true;
+opener(_, _) -> false.
+
+answered(#{status := closed}, _) ->
+    true;
+answered(#{messages := Ms}, After) ->
+    lists:any(fun(#{n := N, from := F}) -> N > After andalso F =:= ~"operator" end, Ms).
+
+heard(Id, #{listeners := Ls} = D) ->
+    case maps:take(Id, Ls) of
+        {Waiting, Ls1} ->
+            [gen_server:reply(F, thread_now(Id, After, D)) || {F, After} <- Waiting],
+            D#{listeners := Ls1};
+        error ->
+            D
+    end.
+
+listening(Id, [], Ls) -> maps:remove(Id, Ls);
+listening(Id, Left, Ls) -> Ls#{Id => Left}.
+
+thread_now(Id, After, #{state := S}) ->
+    case kanpan_state:thread(Id, S) of
+        {ok, T} -> {ok, kanpan_thread:since(T, After)};
+        {error, not_found} -> {error, ~"no such thread"}
     end.
 
 append(Event, #{journal := J, state := S} = D) ->

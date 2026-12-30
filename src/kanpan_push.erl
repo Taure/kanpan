@@ -18,7 +18,7 @@ every push is in `vapid.json` (0600).
 """.
 -behaviour(gen_server).
 
--export([start_link/0, key/0, subscribe/2, unsubscribe/1, opened/1, test/0]).
+-export([start_link/0, key/0, subscribe/2, unsubscribe/1, opened/2, test/0]).
 -export([subscription/1, allowed/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, format_status/1]).
 
@@ -65,10 +65,10 @@ unsubscribe(Endpoint) ->
 done(ok) -> ok;
 done({error, R}) when is_binary(R) -> {error, R}.
 
--doc "A card has opened; `Open` cards now wait.".
--spec opened(non_neg_integer()) -> ok.
-opened(Open) ->
-    gen_server:cast(?MODULE, {opened, Open}).
+-doc "A card has opened or an agent has spoken; `Open` cards and `Unread` messages now wait.".
+-spec opened(non_neg_integer(), non_neg_integer()) -> ok.
+opened(Open, Unread) ->
+    gen_server:cast(?MODULE, {opened, Open, Unread}).
 
 -doc "Push now, to see that it arrives.".
 -spec test() -> ok.
@@ -112,7 +112,7 @@ service(_) ->
 -spec init([]) -> {ok, map()}.
 init([]) ->
     {ok, _} = application:ensure_all_started([inets, ssl]),
-    {ok, #{keys => vapid(), subs => load(), open => 0, timer => none, last => none}}.
+    {ok, #{keys => vapid(), subs => load(), open => 0, unread => 0, timer => none, last => none}}.
 
 -spec handle_call(term(), gen_server:from(), map()) -> {reply, term(), map()}.
 handle_call(key, _From, #{keys := {Public, _}} = S) ->
@@ -133,15 +133,15 @@ handle_call(_, _From, S) ->
 -spec handle_cast(term(), map()) -> {noreply, map()}.
 %% Monotonic time may start far below zero, so the first push only waits
 %% out the quiet time.
-handle_cast({opened, Open}, #{timer := none, last := Last} = S) ->
+handle_cast({opened, Open, Unread}, #{timer := none, last := Last} = S) ->
     Wait =
         case Last of
             L when is_integer(L) -> left(L + ?GAP - erlang:monotonic_time(millisecond));
             none -> ?QUIET
         end,
-    {noreply, S#{open := Open, timer := erlang:send_after(Wait, self(), push)}};
-handle_cast({opened, Open}, S) ->
-    {noreply, S#{open := Open}};
+    {noreply, S#{open := Open, unread => Unread, timer := erlang:send_after(Wait, self(), push)}};
+handle_cast({opened, Open, Unread}, S) ->
+    {noreply, S#{open := Open, unread => Unread}};
 handle_cast(test, S) ->
     self() ! push,
     {noreply, S};
@@ -154,9 +154,10 @@ left(_) -> ?QUIET.
 
 -spec handle_info(term(), map()) -> {noreply, map()}.
 handle_info(push, #{subs := Subs0, keys := Keys, open := Open} = S) ->
+    Unread = maps:get(unread, S, 0),
     Known = kanpan_config:devices(),
     Subs = [X || #{device := D} = X <- Subs0, D =:= none orelse lists:member(D, Known)],
-    Body = iolist_to_binary(json:encode(#{open => Open})),
+    Body = iolist_to_binary(json:encode(#{open => Open, unread => Unread})),
     _ = [spawn_monitor(fun() -> exit(deliver(Sub, Body, Keys)) end) || Sub <- Subs],
     {noreply, saved(S#{subs := Subs, timer := none, last := erlang:monotonic_time(millisecond)})};
 handle_info({'DOWN', _, process, _, {gone, E}}, #{subs := Subs} = S) ->

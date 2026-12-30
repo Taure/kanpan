@@ -58,7 +58,7 @@ subscription_test_() ->
 
 first_push_test() ->
     S = #{open => 0, timer => none, last => none},
-    {noreply, #{timer := T, open := 1}} = kanpan_push:handle_cast({opened, 1}, S),
+    {noreply, #{timer := T, open := 1, unread := 2}} = kanpan_push:handle_cast({opened, 1, 2}, S),
     Left = erlang:read_timer(T),
     _ = erlang:cancel_timer(T),
     ?assert(is_integer(Left) andalso Left =< 2000).
@@ -66,7 +66,7 @@ first_push_test() ->
 gap_test() ->
     Now = erlang:monotonic_time(millisecond),
     S = #{open => 0, timer => none, last => Now},
-    {noreply, #{timer := T}} = kanpan_push:handle_cast({opened, 1}, S),
+    {noreply, #{timer := T}} = kanpan_push:handle_cast({opened, 1, 0}, S),
     Left = erlang:read_timer(T),
     _ = erlang:cancel_timer(T),
     ?assert(is_integer(Left) andalso Left > 50000 andalso Left =< 60000).

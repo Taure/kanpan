@@ -20,6 +20,7 @@
   <div class="brand"><span class="dot" id="link" title="connection"></span>kanpan<button id="bell" class="bell hidden" type="button" title="Notify me of new cards">notify</button></div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="deck" class="on">Deck <span class="count" id="n-cards"></span></button>
+    <button role="tab" data-tab="talk">Talk <span class="count" id="n-talk"></span></button>
     <button role="tab" data-tab="fleet">Fleet <span class="count" id="n-fleet"></span></button>
     <button role="tab" data-tab="done">Done</button>
     <button role="tab" data-tab="log">Log</button>
@@ -30,6 +31,35 @@
   <section id="tab-deck" class="tab on">
     <div id="top"></div>
     <div id="queue"></div>
+  </section>
+
+  <section id="tab-talk" class="tab">
+    <div id="talk-list">
+      <div id="threads"></div>
+      <details id="new-thread" class="panel">
+        <summary>Start a thread</summary>
+        <form id="thread-form" autocomplete="off">
+          <label>Title <input name="title" required maxlength="300" placeholder="What it is about"></label>
+          <label>Message <textarea name="text" required rows="3" maxlength="4000"></textarea></label>
+          <label>Send to session <select name="to"><option value="">nobody yet</option></select></label>
+          <button type="submit" class="primary">Start</button>
+          <span class="hint" id="thread-msg"></span>
+        </form>
+      </details>
+    </div>
+    <div id="talk-view" class="hidden">
+      <button type="button" id="talk-back" class="link">All threads</button>
+      <h3 id="talk-title"></h3>
+      <div id="talk-meta" class="meta"></div>
+      <div id="talk-messages"></div>
+      <form id="talk-form" autocomplete="off">
+        <textarea name="text" rows="3" maxlength="4000" placeholder="Write to the thread"></textarea>
+        <div class="acts">
+          <button type="submit" class="primary">Send</button>
+          <button type="button" id="talk-close">Close thread</button>
+        </div>
+      </form>
+    </div>
   </section>
 
   <section id="tab-fleet" class="tab">

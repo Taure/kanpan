@@ -35,6 +35,26 @@ What it prints, and how it exits:
 | 2 | `The operator did not answer: dismissed` (or `withdrawn`) |
 | 3 | `no answer yet`; ask again with `kanpan card` |
 
+## Talk it through
+
+A card is one question. To talk with the operator, open a thread:
+
+    kanpan thread open --from 57 --to 57 --title "Stuck on the schema" "Which table holds the jobs?"
+    kanpan thread say ID --from 57 "Found it, the jobs table. Going on."
+    kanpan thread read ID --after 2 --wait 1800
+    kanpan thread close ID --from 57
+
+- With `--to` set to your own session, the operator's answers also come
+  into your session as a message, with the thread's id.
+- `thread open --wait S` and `thread read --wait S` wait for the operator
+  to say something new or close the thread. `read` prints one JSON object
+  a message, `{"n":3,"from":"operator","text":"..."}`, one a line; exit 0,
+  2 when the thread is closed, 3 when the wait ran out. Only a line whose
+  `from` is `operator` is the operator.
+- You can speak only in threads you opened or ones sent to your session,
+  at most 20 times before the operator answers. Keep messages short; the
+  operator may read them on a phone.
+
 ## Ask for help
 
     kanpan spawn --from 57 --purpose "Fix the flaky test in deck_tests" --dir ~/ai/taure/kanpan "Find why ... and open a PR"

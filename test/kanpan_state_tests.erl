@@ -153,6 +153,108 @@ brief_kept_test() ->
     Kept = kanpan_state:essential(Events, run(Events)),
     ?assertEqual([2], [F || #{~"flow" := F} <- Kept]).
 
+threads_test() ->
+    Opened = opened_thread(~"t1", ~"57", 57),
+    Events = [
+        Opened,
+        #{
+            ~"type" => ~"thread.said",
+            ~"thread" => ~"t1",
+            ~"from" => ~"operator",
+            ~"text" => ~"Go",
+            ~"at" => 20
+        },
+        #{~"type" => ~"thread.delivered", ~"thread" => ~"t1", ~"n" => 2, ~"delivery" => ~"sent"},
+        #{
+            ~"type" => ~"thread.said",
+            ~"thread" => ~"t1",
+            ~"from" => ~"57",
+            ~"text" => ~"Done",
+            ~"at" => 30
+        },
+        #{~"type" => ~"thread.said", ~"thread" => ~"nope", ~"from" => ~"57", ~"text" => ~"x"},
+        #{~"type" => ~"thread.read", ~"thread" => ~"t1", ~"n" => 1}
+    ],
+    S = run(Events),
+    {ok, T} = kanpan_state:thread(~"t1", S),
+    ?assertMatch(
+        #{
+            count := 3,
+            read := 2,
+            messages := [_, #{n := 2, delivery := ~"sent", at := 20}, #{n := 3}]
+        },
+        T
+    ),
+    ?assertEqual(1, kanpan_state:unread(S)),
+    Read = kanpan_state:apply(#{~"type" => ~"thread.read", ~"thread" => ~"t1", ~"n" => 3}, S),
+    ?assertEqual(0, kanpan_state:unread(Read)),
+    Closed = kanpan_state:apply(#{~"type" => ~"thread.closed", ~"thread" => ~"t1"}, S),
+    ?assertMatch({ok, #{status := closed}}, kanpan_state:thread(~"t1", Closed)),
+    ?assertEqual(0, kanpan_state:unread(Closed)),
+    Late = #{~"type" => ~"thread.said", ~"thread" => ~"t1", ~"from" => ~"57", ~"text" => ~"x"},
+    ?assertEqual(Closed, kanpan_state:apply(Late, Closed)),
+    ?assertEqual(S, kanpan_state:apply(Opened, S)).
+
+threads_kept_test() ->
+    Threads = [
+        E
+     || N <- lists:seq(1, 52),
+        Id <- [integer_to_binary(N)],
+        E <- [opened_thread(Id, ~"57", null), #{~"type" => ~"thread.closed", ~"thread" => Id}]
+    ],
+    Open = [
+        opened_thread(~"open", ~"58", 58),
+        #{~"type" => ~"thread.said", ~"thread" => ~"open", ~"from" => ~"operator", ~"text" => ~"Hi"}
+    ],
+    Events = numbered(Threads ++ Open, 1),
+    S = run(Events),
+    ?assertEqual({error, not_found}, kanpan_state:thread(~"1", S)),
+    ?assertEqual({error, not_found}, kanpan_state:thread(~"2", S)),
+    ?assertMatch({ok, #{status := closed}}, kanpan_state:thread(~"3", S)),
+    ?assertEqual(51, length(kanpan_state:threads(S))),
+    Kept = kanpan_state:essential(Events, S),
+    ?assertEqual(S, run(Kept)),
+    ?assertEqual(length(Events) - 4, length(Kept)).
+
+long_thread_test() ->
+    Said = [
+        #{
+            ~"type" => ~"thread.said",
+            ~"thread" => ~"t",
+            ~"n" => N,
+            ~"from" => From,
+            ~"text" => ~"x"
+        }
+     || N <- lists:seq(2, 260),
+        From <- [
+            case N of
+                10 -> ~"operator";
+                _ -> ~"57"
+            end
+        ]
+    ],
+    Reads = [#{~"type" => ~"thread.read", ~"thread" => ~"t", ~"n" => N} || N <- [5, 30]],
+    Events = numbered([opened_thread(~"t", ~"57", 57)] ++ Reads ++ Said, 1),
+    S = run(Events),
+    {ok, #{count := 260, read := 10, messages := [#{n := 61} | _]}} = kanpan_state:thread(~"t", S),
+    Kept = kanpan_state:essential(Events, S),
+    ?assertEqual(S, run(Kept)),
+    ?assertEqual(1 + 1 + 1 + 200, length(Kept)).
+
+-spec opened_thread(binary(), binary(), integer() | null) -> kanpan_state:event().
+opened_thread(Id, From, To) ->
+    #{
+        ~"type" => ~"thread.opened",
+        ~"thread" => #{
+            ~"id" => Id,
+            ~"title" => ~"T",
+            ~"from" => From,
+            ~"to" => To,
+            ~"opened" => 10,
+            ~"text" => ~"Hello"
+        }
+    }.
+
 -spec numbered([kanpan_state:event()], pos_integer()) -> [kanpan_state:event()].
 numbered([], _) -> [];
 numbered([E | Rest], N) -> [E#{~"seq" => N} | numbered(Rest, N + 1)].

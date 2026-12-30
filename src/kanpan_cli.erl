@@ -1,7 +1,7 @@
 -module(kanpan_cli).
 -moduledoc """
 `kanpan`, the command an agent runs to reach the operator: ask and wait for
-the answer, propose a spawn, say it is done. It speaks HTTP to the running
+the answer, talk in a thread, propose a spawn, say it is done. It speaks HTTP to the running
 deck at `KANPAN_URL` (default `http://127.0.0.1:4070`) with the agent token
 from kanpan's directory (`KANPAN_DIR`, default the user data dir).
 
@@ -18,10 +18,18 @@ withdrawn, 3 when a wait ran out, 1 on any error.
 
 -export([main/1, parse/1]).
 
+-ifdef(TEST).
+-export([message/1]).
+-endif.
+
 -define(USAGE,
     "usage: kanpan ask [--from ID] [--option TEXT]... [--recommend N] [--body TEXT] [--risk high]\n"
     "                  [--reply-to SESSION] [--wait SECONDS] TITLE\n"
     "       kanpan card ID [--wait SECONDS]\n"
+    "       kanpan thread open --title TITLE [--from ID] [--to SESSION] [--flow N] [--wait SECONDS] TEXT\n"
+    "       kanpan thread say ID [--from ID] TEXT\n"
+    "       kanpan thread read ID [--after N] [--wait SECONDS]\n"
+    "       kanpan thread close ID [--from ID]\n"
     "       kanpan spawn --from ID --purpose TEXT --dir DIR [--agent AGENT] [--model MODEL] [--title TEXT] TASK\n"
     "       kanpan done --session N [--from ID] [--reason TEXT]\n"
     "       kanpan charter --session N PURPOSE\n"
@@ -51,9 +59,22 @@ parse([~"ask" | Rest]) ->
         _ -> usage
     end;
 parse([~"card", Id | Rest]) ->
-    Hex = fun(C) -> (C >= $0 andalso C =< $9) orelse (C >= $a andalso C =< $f) orelse C =:= $- end,
-    case {lists:all(Hex, binary_to_list(Id)), flags(Rest, #{})} of
+    case {uuid(Id), flags(Rest, #{})} of
         {true, {Opts, []}} -> {ok, {card, Id, Opts}};
+        _ -> usage
+    end;
+parse([~"thread", ~"open" | Rest]) ->
+    case flags(Rest, #{}) of
+        {#{title := _} = Opts, [_ | _] = Text} -> {ok, {thread_open, Opts#{text => join(Text)}}};
+        _ -> usage
+    end;
+parse([~"thread", Action, Id | Rest]) when
+    Action =:= ~"say"; Action =:= ~"read"; Action =:= ~"close"
+->
+    case {uuid(Id), flags(Rest, #{}), Action} of
+        {true, {Opts, [_ | _] = Text}, ~"say"} -> {ok, {thread_say, Id, Opts#{text => join(Text)}}};
+        {true, {Opts, []}, ~"read"} -> {ok, {thread_read, Id, Opts}};
+        {true, {Opts, []}, ~"close"} -> {ok, {thread_close, Id, Opts}};
         _ -> usage
     end;
 parse([~"spawn" | Rest]) ->
@@ -107,7 +128,13 @@ flags([~"--title", V | Rest], Opts) ->
 flags([~"--reason", V | Rest], Opts) ->
     flags(Rest, Opts#{reason => V});
 flags([Flag, V | Rest], Opts) when
-    Flag =:= ~"--wait"; Flag =:= ~"--session"; Flag =:= ~"--recommend"; Flag =:= ~"--reply-to"
+    Flag =:= ~"--wait";
+    Flag =:= ~"--session";
+    Flag =:= ~"--recommend";
+    Flag =:= ~"--reply-to";
+    Flag =:= ~"--to";
+    Flag =:= ~"--flow";
+    Flag =:= ~"--after"
 ->
     case string:to_integer(V) of
         {N, <<>>} when is_integer(N), N >= 0 -> flags(Rest, Opts#{key(Flag) => N});
@@ -121,7 +148,19 @@ flags(Rest, Opts) ->
 key(~"--wait") -> wait;
 key(~"--session") -> session;
 key(~"--recommend") -> recommend;
-key(~"--reply-to") -> reply_to.
+key(~"--reply-to") -> reply_to;
+key(~"--to") -> to;
+key(~"--flow") -> flow;
+key(~"--after") -> 'after'.
+
+uuid(Id) ->
+    Id =/= <<>> andalso
+        lists:all(
+            fun(C) ->
+                (C >= $0 andalso C =< $9) orelse (C >= $a andalso C =< $f) orelse C =:= $-
+            end,
+            binary_to_list(Id)
+        ).
 
 join([W]) -> W;
 join([W | Rest]) -> <<W/binary, " ", (join(Rest))/binary>>.
@@ -149,6 +188,45 @@ run({card, Id, Opts}) ->
             end;
         {error, E} ->
             fail(E)
+    end;
+run({thread_open, Opts}) ->
+    Body = maps:with([title, text, from, to, flow], Opts),
+    case call(post, ~"/api/threads", Body) of
+        {ok, #{~"id" := Id, ~"count" := N} = Thread} ->
+            case maps:get(wait, Opts, 0) of
+                0 ->
+                    say([Id, $\n]),
+                    0;
+                S ->
+                    say([~"thread ", Id, $\n]),
+                    listen(Id, N, S, Thread)
+            end;
+        {ok, _} ->
+            fail(~"unexpected answer");
+        {error, E} ->
+            fail(E)
+    end;
+run({thread_say, Id, Opts}) ->
+    case call(post, <<"/api/threads/", Id/binary, "/say">>, maps:with([text, from], Opts)) of
+        {ok, _} -> 0;
+        {error, E} -> fail(E)
+    end;
+run({thread_read, Id, Opts}) ->
+    After = maps:get('after', Opts, 0),
+    Path = <<"/api/threads/", Id/binary, "?after=", (integer_to_binary(After))/binary>>,
+    case call(get, Path, none) of
+        {ok, Thread} ->
+            case maps:get(wait, Opts, 0) of
+                0 -> heard(Thread);
+                S -> listen(Id, After, S, Thread)
+            end;
+        {error, E} ->
+            fail(E)
+    end;
+run({thread_close, Id, Opts}) ->
+    case call(post, <<"/api/threads/", Id/binary, "/close">>, maps:with([from], Opts)) of
+        {ok, _} -> 0;
+        {error, E} -> fail(E)
     end;
 run({spawn, Opts}) ->
     Body = maps:with([from, purpose, dir, agent, model, title, text], Opts),
@@ -253,6 +331,67 @@ await(Id, Deadline, Card, _) ->
             say(~"no answer yet\n"),
             3
     end.
+
+%% Wait for the operator to say something in the thread after message
+%% `After`, or close it.
+listen(Id, After, Seconds, Thread) ->
+    listen(Id, After, erlang:monotonic_time(second) + Seconds, Thread, wait).
+
+listen(Id, After, Deadline, Thread, wait) ->
+    case answered(Thread) of
+        true ->
+            heard(Thread);
+        false ->
+            case Deadline - erlang:monotonic_time(second) of
+                Left when is_integer(Left), Left > 0 ->
+                    Path = iolist_to_binary([
+                        ~"/api/threads/",
+                        Id,
+                        ~"?after=",
+                        integer_to_binary(After),
+                        ~"&wait=",
+                        integer_to_binary(min(Left, 50))
+                    ]),
+                    case call(get, Path, none) of
+                        {ok, Next} ->
+                            listen(Id, After, Deadline, Next, wait);
+                        {error, _} ->
+                            timer:sleep(3000),
+                            listen(Id, After, Deadline, Thread, wait)
+                    end;
+                _ ->
+                    _ = heard(Thread),
+                    say(~"no answer yet\n"),
+                    3
+            end
+    end.
+
+answered(#{~"status" := ~"closed"}) ->
+    true;
+answered(#{~"messages" := Ms}) when is_list(Ms) ->
+    [M || #{~"from" := ~"operator"} = M <- Ms] =/= [];
+answered(_) ->
+    false.
+
+%% Print the messages; a closed thread exits 2.
+heard(#{~"messages" := Ms} = Thread) when is_list(Ms) ->
+    [say(message(M)) || #{} = M <- Ms],
+    case Thread of
+        #{~"status" := ~"closed"} ->
+            say(~"The thread is closed\n"),
+            2;
+        _ ->
+            0
+    end;
+heard(_) ->
+    fail(~"unexpected answer").
+
+%% One JSON object a line: a message's own line breaks cannot make a line
+%% that reads as another message.
+message(#{~"n" := N, ~"from" := F, ~"text" := T}) when is_integer(N) ->
+    [json:encode(#{n => N, from => F, text => T}), $\n];
+message(_) ->
+    [].
 
 answer(#{~"status" := ~"decided", ~"choice" := Choice} = Card) ->
     Note =
