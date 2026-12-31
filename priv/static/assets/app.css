@@ -191,8 +191,47 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 .thread.unread { border-color: var(--accent); }
 .thread .count { color: #111; background: var(--accent); border-radius: 999px; padding: 0 8px; font-size: 0.8rem; }
 .link { background: none; border: 0; color: var(--info); font: inherit; padding: 0; cursor: pointer; }
-#talk-view h3 { margin: 10px 0 6px; font-size: 1.2rem; }
+#talk-heading { margin: 4px 0 10px; }
+.steward {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px; margin-bottom: 10px; cursor: pointer; min-width: 0; overflow-wrap: anywhere;
+}
+.steward.unread { border-color: var(--accent); }
+.steward.waiting { box-shadow: inset 3px 0 0 var(--accent); }
+.steward .head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.steward .title-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.steward .kind { color: var(--accent); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.steward .title { flex: 1 1 160px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.steward .count { color: #111; background: var(--accent); border-radius: 999px; padding: 0 8px; font-size: 0.8rem; }
+.steward .sub { color: var(--dim); font-size: 0.85rem; overflow-wrap: anywhere; }
+.steward .charter, .steward .work, .steward .proposals { margin-top: 10px; min-width: 0; }
+.label, #talk-goal .label, .steward .label {
+  font-size: 0.75rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 8px;
+}
+.steward .charter .text, #talk-goal .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.flows { display: grid; gap: 6px; margin-top: 6px; min-width: 0; }
+.flow-line {
+  background: var(--raise); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 10px; min-width: 0; overflow-wrap: anywhere;
+}
+.flow-line.ended { opacity: 0.65; }
+.flow-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.flow-line .id { font-family: ui-monospace, monospace; color: var(--dim); }
+.flow-line .kind { color: var(--accent); font-size: 0.8rem; }
+.flow-meta { color: var(--dim); font-size: 0.82rem; margin-top: 2px; overflow-wrap: anywhere; }
+.flow-line a { color: var(--info); font-size: 0.82rem; overflow-wrap: anywhere; }
+.proposal-list { display: grid; gap: 6px; margin-top: 6px; min-width: 0; }
+.proposal {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  background: var(--raise); border: 1px solid var(--accent); color: var(--text);
+  border-radius: 10px; padding: 8px 10px; font: inherit; cursor: pointer; min-width: 0;
+}
+.proposal.high { border-color: var(--stop); }
+.proposal .p-title { font-weight: 600; overflow-wrap: anywhere; }
+.proposal .p-meta { color: var(--dim); font-size: 0.8rem; overflow-wrap: anywhere; }
+#talk-view h3 { margin: 10px 0 6px; font-size: 1.2rem; overflow-wrap: anywhere; }
 #talk-view .meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.8rem; color: var(--dim); margin-bottom: 10px; }
+#talk-view .meta .chip.path { max-width: 100%; overflow-wrap: anywhere; }
 #talk-messages { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; margin-bottom: 12px; }
 .msg { max-width: 85%; border-radius: 12px; padding: 8px 12px; border: 1px solid var(--line); }
 .msg.theirs { align-self: flex-start; background: var(--panel); }
@@ -202,9 +241,7 @@ kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px soli
 #talk-form textarea { width: 100%; box-sizing: border-box; }
 #talk-form .acts { display: flex; gap: 8px; margin-top: 8px; }
 #talk-close { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; }
-#talk-goal .label { font-size: 0.75rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 8px; }
-#talk-goal .text { white-space: pre-wrap; }
-#talk-work .session { margin-top: 6px; }
+#talk-waits-wrap, #talk-work { margin-top: 8px; }
 
 .repo { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
 .repo > .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
@@ -280,6 +317,14 @@ button:focus-visible, .opt:focus-visible, a:focus-visible { outline: 2px solid v
     position: sticky; bottom: var(--nav); background: var(--bg);
     padding: 8px 0; border-top: 1px solid var(--line);
   }
+}
+
+@media (max-width: 400px) {
+  main { padding: 10px; padding-bottom: calc(10px + var(--nav)); }
+  .steward { padding: 12px; }
+  .steward .title-row { align-items: flex-start; }
+  .flow-head { align-items: flex-start; }
+  .flow-head .state { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

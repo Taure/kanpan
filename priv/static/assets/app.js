@@ -623,7 +623,9 @@
     } catch (err) { $("spawn-msg").textContent = err.message; }
   });
 
-  // Talk: threads between the operator and agents (ADR 0007).
+  // Talk: the stewards surface. Goal threads show their charter, current work
+  // and open proposals; other threads keep the plain ADR 0007 row. Whatever
+  // waits on the operator comes first.
 
   const talk = { id: null, count: -1 };
 
@@ -635,16 +637,32 @@
 
   function lastAt(t) { return t.last ? t.last.at : t.opened; }
 
+  function targetSession(t, sessions) {
+    if (!t.to) return null;
+    return sessions.find((s) => s.id === t.to) || null;
+  }
+
+  // A thread waits on the operator when a card for it is on the deck, one of
+  // its flows is at a gate, or the session it talks to is waiting.
+  function talkNeeds(t, sessions) {
+    const target = targetSession(t, sessions);
+    const waiting = waits(t).length > 0 || work(t).some((f) => f.state === "at_gate") ||
+      !!(target && (target.request || target.state === "waiting"));
+    const unread = t.unread > 0;
+    return { waiting, unread, score: waiting ? 2 : unread ? 1 : 0 };
+  }
+
   function renderTalk(threads, sessions) {
     const unread = threads.filter((t) => t.status === "open").reduce((n, t) => n + t.unread, 0);
     $("n-talk").textContent = unread ? String(unread) : "";
     const open = threads.filter((t) => t.status === "open")
-      .sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || lastAt(b) - lastAt(a));
+      .sort((a, b) => talkNeeds(b, sessions).score - talkNeeds(a, sessions).score ||
+        lastAt(b) - lastAt(a));
     const shut = threads.filter((t) => t.status !== "open").sort((a, b) => lastAt(b) - lastAt(a)).slice(0, 10);
     const list = $("threads");
     list.replaceChildren();
     if (!open.length) list.append(el("p", { class: "hint" }, "No open threads. Agents start one with kanpan thread open."));
-    open.forEach((t) => list.append(threadRow(t)));
+    open.forEach((t) => list.append(t.goal ? stewardCard(t, sessions) : threadRow(t)));
     if (shut.length) {
       list.append(el("h2", {}, "Closed"));
       shut.forEach((t) => list.append(threadRow(t)));
@@ -672,16 +690,100 @@
         " · " + t.count + (t.count === 1 ? " message" : " messages") + " · " + ago(lastAt(t))));
   }
 
+  // A goal is a steward: one place for its charter, the work its conductor
+  // runs and the proposals waiting for the operator.
+  function stewardCard(t, sessions) {
+    const card = el("article", {
+      class: "steward" + (t.unread ? " unread" : "") +
+        (talkNeeds(t, sessions).waiting ? " waiting" : ""),
+      "data-thread": t.id,
+    });
+    card.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("a, button")) return;
+      showThread(t.id);
+    });
+    card.append(
+      el("div", { class: "head" },
+        el("div", { class: "title-row" },
+          el("span", { class: "kind" }, "steward"),
+          el("span", { class: "title" }, t.title),
+          t.unread ? el("span", { class: "count" }, String(t.unread)) : null,
+          el("span", { class: "state " + t.status }, t.status)),
+        el("div", { class: "sub" },
+          [t.dir, t.wake ? "reviews daily at " + t.wake : null, ago(lastAt(t))].filter(Boolean).join(" · "))),
+      el("div", { class: "charter" },
+        el("div", { class: "label" }, "Charter"),
+        el("div", { class: "text" }, t.goal)),
+      el("div", { class: "work" },
+        el("div", { class: "label" }, "Current work"),
+        flowList(t)),
+      el("div", { class: "proposals" },
+        el("div", { class: "label" }, "Open proposals"),
+        proposalList(t)));
+    return card;
+  }
+
   // The conductor's flow and the flows its proposals started, as the fleet last read them.
   function work(t) {
+    if (t.flow === null || t.flow === undefined) return [];
     const flows = (state.data && state.data.fleet.flows) || [];
     return flows.filter((f) => f.id === t.flow || f.parent === t.flow).sort((a, b) => a.id - b.id);
   }
 
+  function stewardFlowLine(t, f) {
+    return el("div", { class: "flow-line" + (ENDED.includes(f.state) ? " ended" : "") },
+      el("div", { class: "flow-head" },
+        el("span", { class: "id" }, "#" + f.id),
+        el("span", { class: "kind" }, f.id === t.flow ? "conductor" : f.kind || "flow"),
+        el("span", { class: "state " + f.state }, f.state)),
+      el("div", { class: "flow-meta" },
+        [f.reason, "$" + (f.cost || 0).toFixed(2), f.session ? "session #" + f.session : null]
+          .filter(Boolean).join(" · ")),
+      prLink(f.pr));
+  }
+
+  function flowList(t) {
+    const mine = work(t);
+    if (!mine.length) return el("p", { class: "hint" }, "Nothing started yet.");
+    return el("div", { class: "flows" }, mine.map((f) => stewardFlowLine(t, f)));
+  }
+
+  // Cards the deck holds for this steward's flows.
+  function waits(t) {
+    return ((state.data && state.data.deck.cards) || []).filter((c) => c.thread === t.id);
+  }
+
+  function proposalRow(c) {
+    const cards = (state.data && state.data.deck.cards) || [];
+    const first = cards.find((x) => x.status === "pending") || cards[0];
+    const ordered = first ? [first, ...cards.filter((x) => x.id !== first.id)] : [];
+    const before = ordered.indexOf(c);
+    const pos = c.status === "pending" ? "on top of the deck, in its veto window, undo to hold" :
+      before === 0 ? "on top of the deck" :
+      before > 0 ? before + (before === 1 ? " card" : " cards") + " before it on the deck" : "waiting on the deck";
+    const rec = c.options && c.recommend ? c.options[c.recommend - 1] : null;
+    const button = el("button", {
+      type: "button",
+      class: "proposal" + (c.risk === "high" ? " high" : ""),
+      onclick: (e) => { e.stopPropagation(); showTab("deck"); },
+    },
+      el("span", { class: "p-title" }, c.title),
+      el("span", { class: "p-meta" },
+        [c.kind || "ask", pos, rec ? "recommended: " + rec : null].filter(Boolean).join(" · ")));
+    return button;
+  }
+
+  function proposalList(t) {
+    const mine = waits(t);
+    if (!mine.length) return el("p", { class: "hint" }, "Nothing waits on you.");
+    return el("div", { class: "proposal-list" }, mine.map((c) => proposalRow(c)));
+  }
+
   function progress(t) {
-    const started = work(t).filter((f) => f.id !== t.flow);
+    const mine = work(t);
+    const started = mine.filter((f) => f.id !== t.flow);
     const count = (pred) => started.filter(pred).length;
-    const cost = work(t).reduce((n, f) => n + f.cost, 0);
+    const cost = mine.reduce((n, f) => n + (f.cost || 0), 0);
     const parts = ["goal", started.length + (started.length === 1 ? " flow" : " flows")];
     const merged = count((f) => f.reason === "merged");
     const gated = count((f) => f.state === "at_gate");
@@ -719,6 +821,7 @@
         el("span", { class: "chip" }, "from " + who(t.from)),
         t.to ? el("span", { class: "chip" }, "to session " + t.to) : null,
         t.flow ? el("span", { class: "chip" }, "flow #" + t.flow) : null,
+        t.dir ? el("span", { class: "chip path", title: t.dir }, t.dir) : null,
         t.wake ? el("span", { class: "chip" }, "reviews daily at " + t.wake) : null,
         el("span", { class: "chip" }, t.status)].filter(Boolean));
       renderWork(t);
@@ -759,38 +862,15 @@
     } catch (err) { toast(err.message); }
   });
 
-  // A goal's conductor and the flows its proposals started.
-  // The cards on the deck from the flows of a goal.
-  function waits(t) {
-    return ((state.data && state.data.deck.cards) || []).filter((c) => c.thread === t.id);
-  }
-
+  // A goal's conductor and the flows its proposals started, with the cards
+  // waiting on the operator, in the same shape as its steward card.
   function renderWork(t) {
     const panel = $("talk-goal");
     panel.classList.toggle("hidden", !t.goal);
     if (!t.goal) return;
     $("talk-done").textContent = t.goal;
-    const cards = state.data.deck.cards;
-    const mineWait = waits(t);
-    $("talk-waits-wrap").classList.toggle("hidden", !mineWait.length);
-    $("talk-waits").replaceChildren(...mineWait.map((c) => {
-      const before = cards.indexOf(c);
-      return el("div", { class: "session waits", onclick: () => showTab("deck") },
-        el("div", { class: "head" }, el("span", { class: "title" }, c.title)),
-        el("div", { class: "sub" }, before === 0 ? "on top of the deck" : before + (before === 1 ? " card" : " cards") + " before it on the deck"));
-    }));
-    const mine = work(t);
-    const box = $("talk-work");
-    box.replaceChildren();
-    if (!mine.length) box.append(el("p", { class: "hint" }, "Nothing started yet."));
-    mine.forEach((f) =>
-      box.append(el("div", { class: "session" },
-        el("div", { class: "head" },
-          el("span", { class: "id" }, "#" + f.id),
-          el("span", { class: "title" }, f.id === t.flow ? "conductor" : f.kind),
-          el("span", { class: "state " + f.state }, f.state)),
-        el("div", { class: "sub" }, (f.reason ? f.reason + " · " : "") + "$" + f.cost.toFixed(2)),
-        prLink(f.pr))));
+    $("talk-waits").replaceChildren(proposalList(t));
+    $("talk-work").replaceChildren(flowList(t));
   }
 
   $("goal-form").addEventListener("submit", async (e) => {
