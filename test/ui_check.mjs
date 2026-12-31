@@ -39,7 +39,7 @@ function splitSelectorList(sel) {
 }
 
 function parseCompound(part) {
-  const out = { tag: null, id: null, classes: [], attrs: [] };
+  const out = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
   let i = 0;
   const tag = /^([a-zA-Z][\w-]*|\*)/.exec(part);
   if (tag) { out.tag = tag[1].toLowerCase(); i = tag[0].length; }
@@ -68,6 +68,10 @@ function parseCompound(part) {
         out.attrs.push({ name, value });
       }
       i = end + 1;
+    } else if (c === ":") {
+      const m = /^::?([\w-]+)/.exec(part.slice(i));
+      if (!m) throw new Error("bad selector: " + part);
+      out.pseudos.push(m[1]); i += m[0].length;
     } else {
       throw new Error("bad selector: " + part + " at " + c);
     }
@@ -234,6 +238,10 @@ function matchesCompound(el, c) {
     if (!el.hasAttribute(a.name)) return false;
     if (a.value !== null && el.getAttribute(a.name) !== a.value) return false;
   }
+  for (const p of c.pseudos || []) {
+    if (p === "root") { if (el.tag !== "html") return false; }
+    else return false;
+  }
   return true;
 }
 
@@ -263,9 +271,9 @@ function matchesComplex(el, parts) {
 }
 
 
-// Minimal CSS cascade + media evaluation for the layout assertions. Only the
-// properties used below matter; selectors the test cannot parse (pseudo
-// classes) are ignored rather than guessed.
+// Minimal CSS cascade + media evaluation for the layout assertions. Shorthands
+// are expanded before cascading, variables and calc() are resolved, and any
+// layout value the shim cannot evaluate throws instead of guessing.
 function splitTop(text, sep) {
   const out = [];
   let buf = "", quote = null, depth = 0;
@@ -281,6 +289,46 @@ function splitTop(text, sep) {
   return out;
 }
 
+function splitCssValue(text) {
+  const out = [];
+  let buf = "", quote = null, depth = 0;
+  for (const c of String(text).trim()) {
+    if (quote) { buf += c; if (c === quote) quote = null; continue; }
+    if (c === '"' || c === "'") { quote = c; buf += c; continue; }
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (/\s/.test(c) && depth === 0) {
+      if (buf) { out.push(buf); buf = ""; }
+    } else buf += c;
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+function boxLonghands(prefix, value) {
+  const p = splitCssValue(value);
+  if (p.length < 1 || p.length > 4) throw new Error("bad " + prefix + " shorthand: " + value);
+  const [top, right, bottom, left] = p.length === 1 ? [p[0], p[0], p[0], p[0]] :
+    p.length === 2 ? [p[0], p[1], p[0], p[1]] :
+    p.length === 3 ? [p[0], p[1], p[2], p[1]] : p;
+  return [[prefix + "-top", top], [prefix + "-right", right], [prefix + "-bottom", bottom], [prefix + "-left", left]];
+}
+
+function expandDeclaration(name, value) {
+  if (name === "padding" || name === "margin") return boxLonghands(name, value);
+  if (name === "border") {
+    let width = "0px";
+    for (const token of splitCssValue(value)) {
+      if (/^-?\d+(?:\.\d+)?px$/.test(token) || token === "0") { width = token === "0" ? "0px" : token; break; }
+      if (token === "thin") { width = "1px"; break; }
+      if (token === "medium") { width = "3px"; break; }
+      if (token === "thick") { width = "5px"; break; }
+    }
+    return ["top", "right", "bottom", "left"].map((side) => ["border-" + side + "-width", width]);
+  }
+  return [[name, value]];
+}
+
 function mediaMatches(cond) {
   return cond.split(/\s+and\s+/i).every((piece) => {
     let p = piece.trim();
@@ -291,7 +339,7 @@ function mediaMatches(cond) {
     if (m) return VIEWPORT >= Number(m[1]);
     if (/^prefers-reduced-motion:\s*reduce$/.test(p)) return false;
     if (/^prefers-color-scheme:/.test(p)) return false;
-    return true;
+    return false;
   });
 }
 
@@ -350,13 +398,16 @@ function parseCssRules(text) {
             important = true;
             value = value.replace(/!important\s*$/i, "").trim();
           }
-          if (name && value) decls[name] = { value, important };
+          if (!name || !value) continue;
+          for (const [longhand, val] of expandDeclaration(name, value)) {
+            decls[longhand] = { value: val, important };
+          }
         }
         for (const sel of splitSelectorList(prelude)) {
           try {
-            rules.push({ parts: parseComplex(sel), decls, order: order++ });
+            rules.push({ parts: parseComplex(sel), decls, order: order++, isRoot: sel.trim() === ":root" });
           } catch (_) {
-            // Pseudo-class selectors do not change the layout rules checked here.
+            // Selectors the shim cannot parse do not match any checked element.
           }
         }
       }
@@ -371,13 +422,99 @@ function specificity(parts) {
   for (const p of parts) {
     const comp = p.compound;
     if (comp.id) a++;
-    b += comp.classes.length + comp.attrs.length;
+    b += comp.classes.length + comp.attrs.length + (comp.pseudos || []).length;
     if (comp.tag && comp.tag !== "*") c++;
   }
   return a * 10000 + b * 100 + c;
 }
 
 const cssRules = parseCssRules(appCss);
+const rootVars = {};
+for (const rule of cssRules) {
+  if (!rule.isRoot) continue;
+  for (const [name, decl] of Object.entries(rule.decls)) {
+    if (name.startsWith("--")) rootVars[name] = decl.value;
+  }
+}
+
+function findFunction(s, name) {
+  let from = 0;
+  while (from < s.length) {
+    const i = s.indexOf(name + "(", from);
+    if (i < 0) return null;
+    const before = i === 0 ? "" : s[i - 1];
+    if (/[\w-]/.test(before)) { from = i + 1; continue; }
+    const open = i + name.length;
+    let depth = 0, quote = null;
+    for (let j = open; j < s.length; j++) {
+      const c = s[j];
+      if (quote) { if (c === quote && s[j - 1] !== "\\") quote = null; continue; }
+      if (c === '"' || c === "'") { quote = c; continue; }
+      if (c === "(") depth++;
+      else if (c === ")") {
+        depth--;
+        if (depth === 0) return { start: i, open, close: j };
+      }
+    }
+    throw new Error("unclosed " + name + "(");
+  }
+  return null;
+}
+
+function replaceFunction(s, name, fn) {
+  while (true) {
+    const hit = findFunction(s, name);
+    if (!hit) return s;
+    const arg = s.slice(hit.open + 1, hit.close);
+    s = s.slice(0, hit.start) + fn(arg) + s.slice(hit.close + 1);
+  }
+}
+
+function evalCalc(expr, seen) {
+  const expanded = resolveCssValue(expr, seen);
+  const tokens = expanded.replace(/\s*([+\-*/])\s*/g, " $1 ").trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) throw new Error("empty calc(" + expr + ")");
+  let total = 0, sign = 1, terms = 0;
+  for (const token of tokens) {
+    if (token === "+") { sign = 1; continue; }
+    if (token === "-") { sign = -1; continue; }
+    if (token === "*" || token === "/") throw new Error("unsupported calc operator in " + expr);
+    const m = /^(\d+(?:\.\d+)?)(px)?$/.exec(token.replace(/^-/, ""));
+    if (!m) throw new Error("unresolved calc term: " + token + " in " + expr);
+    if (m[2] !== "px" && Number(m[1]) !== 0) throw new Error("calc term is not a px length: " + token);
+    const negative = token.startsWith("-") ? -1 : 1;
+    total += sign * negative * Number(m[1]);
+    sign = 1;
+    terms++;
+  }
+  if (!terms) throw new Error("empty calc(" + expr + ")");
+  return total + "px";
+}
+
+function resolveCssValue(raw, seen = new Set()) {
+  let s = String(raw).trim();
+  s = replaceFunction(s, "env", (arg) => {
+    const name = arg.trim();
+    if (/^safe-area-inset-(top|right|bottom|left)$/.test(name)) return "0px";
+    throw new Error("unresolved env(" + name + ")");
+  });
+  s = replaceFunction(s, "var", (arg) => {
+    const parts = splitTop(arg, ",");
+    const name = parts[0].trim();
+    if (!name.startsWith("--")) throw new Error("bad CSS variable " + name);
+    if (seen.has(name)) throw new Error("cyclic CSS variable " + name);
+    if (Object.prototype.hasOwnProperty.call(rootVars, name)) {
+      const next = new Set(seen);
+      next.add(name);
+      return resolveCssValue(rootVars[name], next);
+    }
+    if (parts.length > 1) return resolveCssValue(parts.slice(1).join(","), seen);
+    throw new Error("unresolved CSS variable " + name);
+  });
+  s = replaceFunction(s, "calc", (arg) => evalCalc(arg, seen));
+  return s;
+}
+
 const INHERITED = new Set(["overflow-wrap", "word-break", "white-space", "font-size", "font-weight", "font-family", "line-height", "color", "text-align"]);
 
 function getComputedStyle(el) {
@@ -405,27 +542,41 @@ function getComputedStyle(el) {
   const defaults = {
     "box-sizing": "content-box", display: "block", position: "static", "flex-wrap": "nowrap",
     "min-width": "auto", "overflow-wrap": "normal", "word-break": "normal", "white-space": "normal",
-    width: "auto", "max-width": "none", padding: "0", border: "0",
+    width: "auto", "max-width": "none",
+    "padding-top": "0", "padding-right": "0", "padding-bottom": "0", "padding-left": "0",
+    "border-top-width": "0", "border-right-width": "0", "border-bottom-width": "0", "border-left-width": "0",
   };
   for (const [name, value] of Object.entries(defaults)) if (!(name in out)) out[name] = value;
-  for (const [name, entry] of cascaded) out[name] = entry.value;
+  for (const [name, entry] of cascaded) {
+    try {
+      out[name] = resolveCssValue(entry.value);
+    } catch (err) {
+      throw new Error("cannot resolve CSS " + name + "=" + entry.value + ": " + err.message);
+    }
+  }
   out.getPropertyValue = (name) => out[name.toLowerCase()] ?? "";
   return out;
 }
 
 function pxOf(value) {
-  const m = /(-?\d+(?:\.\d+)?)px/.exec(value || "");
-  return m ? Number(m[1]) : 0;
+  const s = String(value === undefined || value === null ? "" : value).trim();
+  if (s === "0") return 0;
+  const m = /^(-?\d+(?:\.\d+)?)px$/.exec(s);
+  if (m) return Number(m[1]);
+  throw new Error("unresolved CSS length: " + JSON.stringify(value));
 }
 
 function paddingOf(cs) {
-  const p = (cs.padding || "0").split(/\s+/).map(pxOf);
-  return { top: p[0] || 0, right: p[1] ?? p[0] ?? 0, bottom: p[2] ?? p[0] ?? 0, left: p[3] ?? p[1] ?? p[0] ?? 0 };
+  return {
+    top: pxOf(cs["padding-top"]),
+    right: pxOf(cs["padding-right"]),
+    bottom: pxOf(cs["padding-bottom"]),
+    left: pxOf(cs["padding-left"]),
+  };
 }
 
 function borderOf(cs) {
-  const b = (cs.border || "0").split(/\s+/).map(pxOf);
-  return { left: b[0] || 0, right: b[0] || 0 };
+  return { left: pxOf(cs["border-left-width"]), right: pxOf(cs["border-right-width"]) };
 }
 
 function parseHTML(html) {
@@ -698,9 +849,11 @@ const idle = cards.find((e) => e.classList.contains("steward") && e.textContent.
 const plain = cards.find((e) => e.classList.contains("thread") && e.textContent.includes("Stuck on the schema"));
 const closedGoal = cards.find((e) => e.classList.contains("thread") && e.textContent.includes("Finished goal"));
 check(!!steward && !!idle && !!plain, "goal threads are stewards and non-goal threads keep plain rows");
+const closedSub = closedGoal && closedGoal.querySelector(".sub");
 check(closedGoal && !closedGoal.classList.contains("steward") &&
-  !closedGoal.textContent.includes("Open proposals") && closedGoal.textContent.includes("goal"),
-  "a closed goal stays a plain row under Closed");
+  !closedGoal.textContent.includes("Open proposals") && closedSub &&
+  /^goal · \d+ flows?/.test(closedSub.textContent),
+  "a closed goal stays a plain row under Closed with its progress subtitle");
 check(!threads.hasAttribute("aria-live"), "the list is not an aria-live region that re-announces every render");
 
 check(steward && steward.querySelector(".charter .text").textContent.trim() === LONG_GOAL,
@@ -747,6 +900,13 @@ const mainCs = getComputedStyle(main);
 const mainPad = paddingOf(mainCs);
 check(mainPad.left === 10 && mainPad.right === 10,
   "the 400 px phone rule applies to main at 360 px");
+const rootCs = getComputedStyle(document.documentElement);
+const nav = pxOf(rootCs["--nav"]);
+const tabsCs = getComputedStyle(document.querySelector(".tabs"));
+check(nav === 58 && tabsCs.position === "fixed" && tabsCs.bottom === "0",
+  "the phone tab bar is fixed over a 58 px nav clearance");
+check(mainPad.bottom >= nav && mainPad.bottom === 10 + nav,
+  "main bottom padding clears the fixed phone tab bar (" + mainPad.bottom + " px)");
 const stewardCs = getComputedStyle(steward);
 const stewardPad = paddingOf(stewardCs);
 const stewardBorder = borderOf(stewardCs);
@@ -786,6 +946,8 @@ const tooWide = [steward, ...steward.querySelectorAll("*")].filter((e) => {
     c["white-space"] === "nowrap";
 });
 check(tooWide.length === 0, "no steward element demands more than the 360 px column or nowrap");
+check(mediaMatches("print") === false && mediaMatches("(orientation: landscape)") === false,
+  "unknown media conditions do not match silently");
 check(!/innerHTML|outerHTML|insertAdjacentHTML/.test(appJs), "the screen never uses innerHTML");
 check(indexHtml.includes("Content-Security-Policy") && !/<script(?![^>]*\bsrc=)[^>]*>/.test(indexHtml),
   "no inline scripts are introduced");

@@ -320,7 +320,7 @@ button:focus-visible, .opt:focus-visible, a:focus-visible { outline: 2px solid v
 }
 
 @media (max-width: 400px) {
-  main { padding: 10px; }
+  main { padding: 10px; padding-bottom: calc(10px + var(--nav)); }
   .steward { padding: 12px; }
   .steward .title-row { align-items: flex-start; }
   .flow-head { align-items: flex-start; }
