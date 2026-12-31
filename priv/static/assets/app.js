@@ -665,7 +665,7 @@
     open.forEach((t) => list.append(t.goal ? stewardCard(t, sessions) : threadRow(t)));
     if (shut.length) {
       list.append(el("h2", {}, "Closed"));
-      shut.forEach((t) => list.append(t.goal ? stewardCard(t, sessions) : threadRow(t)));
+      shut.forEach((t) => list.append(threadRow(t)));
     }
     const select = $("thread-form").elements.to;
     const chosen = select.value;
@@ -685,7 +685,7 @@
         el("span", { class: "title" }, t.title),
         t.unread ? el("span", { class: "count" }, String(t.unread)) : null,
         el("span", { class: "state " + t.status }, t.status)),
-      el("div", { class: "sub" },
+      el("div", { class: "sub" }, t.goal ? progress(t) :
         "from " + who(t.from) + (t.to ? " · to session " + t.to : "") + (t.flow ? " · flow #" + t.flow : "") +
         " · " + t.count + (t.count === 1 ? " message" : " messages") + " · " + ago(lastAt(t))));
   }
@@ -725,6 +725,7 @@
 
   // The conductor's flow and the flows its proposals started, as the fleet last read them.
   function work(t) {
+    if (t.flow === null || t.flow === undefined) return [];
     const flows = (state.data && state.data.fleet.flows) || [];
     return flows.filter((f) => f.id === t.flow || f.parent === t.flow).sort((a, b) => a.id - b.id);
   }
@@ -754,8 +755,10 @@
 
   function proposalRow(c) {
     const cards = (state.data && state.data.deck.cards) || [];
-    const before = cards.indexOf(c);
-    const pos = c.status === "pending" ? "in its veto window, undo to hold" :
+    const first = cards.find((x) => x.status === "pending") || cards[0];
+    const ordered = first ? [first, ...cards.filter((x) => x.id !== first.id)] : [];
+    const before = ordered.indexOf(c);
+    const pos = c.status === "pending" ? "on top of the deck, in its veto window, undo to hold" :
       before === 0 ? "on top of the deck" :
       before > 0 ? before + (before === 1 ? " card" : " cards") + " before it on the deck" : "waiting on the deck";
     const rec = c.options && c.recommend ? c.options[c.recommend - 1] : null;
@@ -774,6 +777,22 @@
     const mine = waits(t);
     if (!mine.length) return el("p", { class: "hint" }, "Nothing waits on you.");
     return el("div", { class: "proposal-list" }, mine.map((c) => proposalRow(c)));
+  }
+
+  function progress(t) {
+    const mine = work(t);
+    const started = mine.filter((f) => f.id !== t.flow);
+    const count = (pred) => started.filter(pred).length;
+    const cost = mine.reduce((n, f) => n + (f.cost || 0), 0);
+    const parts = ["goal", started.length + (started.length === 1 ? " flow" : " flows")];
+    const merged = count((f) => f.reason === "merged");
+    const gated = count((f) => f.state === "at_gate");
+    const waiting = waits(t).length;
+    if (merged) parts.push(merged + " merged");
+    if (gated) parts.push(gated + " at the gate");
+    if (waiting) parts.push(waiting + " for you to decide");
+    parts.push("$" + cost.toFixed(2), ago(lastAt(t)));
+    return parts.join(" · ");
   }
 
   function showThread(id) {

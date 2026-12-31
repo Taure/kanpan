@@ -120,6 +120,7 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
     rebar3 fmt --check && rebar3 xref && rebar3 eunit && rebar3 ct
     rebar3 dialyzer
     elp eqwalize-all && elp lint
+    node test/ui_check.mjs
 
 CT starts kanpan on port 4079 with a fake `shikisha` script; it never
 touches a real daemon.

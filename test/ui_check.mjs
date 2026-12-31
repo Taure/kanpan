@@ -262,6 +262,172 @@ function matchesComplex(el, parts) {
   return true;
 }
 
+
+// Minimal CSS cascade + media evaluation for the layout assertions. Only the
+// properties used below matter; selectors the test cannot parse (pseudo
+// classes) are ignored rather than guessed.
+function splitTop(text, sep) {
+  const out = [];
+  let buf = "", quote = null, depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { buf += c; if (c === quote && text[i - 1] !== "\\") quote = null; continue; }
+    if (c === '"' || c === "'") { quote = c; buf += c; continue; }
+    if (c === "(" || c === "[") depth++;
+    if (c === ")" || c === "]") depth--;
+    if (c === sep && depth === 0) { out.push(buf.trim()); buf = ""; } else buf += c;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+function mediaMatches(cond) {
+  return cond.split(/\s+and\s+/i).every((piece) => {
+    let p = piece.trim();
+    if (p.startsWith("(") && p.endsWith(")")) p = p.slice(1, -1).trim();
+    let m = /^max-width:\s*(\d+)px$/.exec(p);
+    if (m) return VIEWPORT <= Number(m[1]);
+    m = /^min-width:\s*(\d+)px$/.exec(p);
+    if (m) return VIEWPORT >= Number(m[1]);
+    if (/^prefers-reduced-motion:\s*reduce$/.test(p)) return false;
+    if (/^prefers-color-scheme:/.test(p)) return false;
+    return true;
+  });
+}
+
+function parseCssRules(text) {
+  const css = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [];
+  let order = 0;
+  const readBlock = (s, at) => {
+    let depth = 0, quote = null;
+    for (let i = at; i < s.length; i++) {
+      const c = s[i];
+      if (quote) { if (c === quote && s[i - 1] !== "\\") quote = null; continue; }
+      if (c === '"' || c === "'") { quote = c; continue; }
+      if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) return { body: s.slice(at + 1, i), end: i + 1 }; }
+    }
+    return { body: s.slice(at + 1), end: s.length };
+  };
+  const parse = (s) => {
+    let i = 0;
+    while (i < s.length) {
+      while (i < s.length && /\s/.test(s[i])) i++;
+      if (i >= s.length) break;
+      const start = i;
+      let quote = null, paren = 0;
+      while (i < s.length) {
+        const c = s[i];
+        if (quote) { if (c === quote && s[i - 1] !== "\\") quote = null; i++; continue; }
+        if (c === '"' || c === "'") { quote = c; i++; continue; }
+        if (c === "(") paren++;
+        if (c === ")") paren--;
+        if (c === "{" && paren === 0) break;
+        if (c === ";" && paren === 0) { i++; break; }
+        i++;
+      }
+      if (i >= s.length) break;
+      if (s[i] === ";") { i++; continue; }
+      if (s[i] !== "{") break;
+      const prelude = s.slice(start, i).trim();
+      const { body, end } = readBlock(s, i);
+      i = end;
+      const lower = prelude.toLowerCase();
+      if (lower.startsWith("@media")) {
+        if (mediaMatches(prelude.slice(6).trim())) parse(body);
+      } else if (lower.startsWith("@")) {
+        // keyframes and other at-rules are not needed for the layout check
+      } else {
+        const decls = {};
+        for (const part of splitTop(body, ";")) {
+          const colon = part.indexOf(":");
+          if (colon < 0) continue;
+          const name = part.slice(0, colon).trim().toLowerCase();
+          let value = part.slice(colon + 1).trim();
+          let important = false;
+          if (/!important\s*$/i.test(value)) {
+            important = true;
+            value = value.replace(/!important\s*$/i, "").trim();
+          }
+          if (name && value) decls[name] = { value, important };
+        }
+        for (const sel of splitSelectorList(prelude)) {
+          try {
+            rules.push({ parts: parseComplex(sel), decls, order: order++ });
+          } catch (_) {
+            // Pseudo-class selectors do not change the layout rules checked here.
+          }
+        }
+      }
+    }
+  };
+  parse(css);
+  return rules;
+}
+
+function specificity(parts) {
+  let a = 0, b = 0, c = 0;
+  for (const p of parts) {
+    const comp = p.compound;
+    if (comp.id) a++;
+    b += comp.classes.length + comp.attrs.length;
+    if (comp.tag && comp.tag !== "*") c++;
+  }
+  return a * 10000 + b * 100 + c;
+}
+
+const cssRules = parseCssRules(appCss);
+const INHERITED = new Set(["overflow-wrap", "word-break", "white-space", "font-size", "font-weight", "font-family", "line-height", "color", "text-align"]);
+
+function getComputedStyle(el) {
+  const cascaded = new Map();
+  const add = (name, value, important, spec, ord) => {
+    const prev = cascaded.get(name);
+    const rank = (important ? 1e9 : 0) + spec * 1000 + ord;
+    if (!prev || rank >= prev.rank) cascaded.set(name, { value, important, rank });
+  };
+  for (const rule of cssRules) {
+    if (!matchesComplex(el, rule.parts)) continue;
+    const spec = specificity(rule.parts);
+    for (const [name, decl] of Object.entries(rule.decls)) {
+      add(name, decl.value, decl.important, spec, rule.order);
+    }
+  }
+  for (const [name, value] of Object.entries(el.style || {})) {
+    if (value !== "") add(name, String(value), false, 10000, 1e6);
+  }
+  const out = {};
+  if (el.parentNode && el.parentNode.tagName && el.parentNode.tagName !== "#DOCUMENT") {
+    const parent = getComputedStyle(el.parentNode);
+    for (const name of INHERITED) if (parent[name] !== undefined) out[name] = parent[name];
+  }
+  const defaults = {
+    "box-sizing": "content-box", display: "block", position: "static", "flex-wrap": "nowrap",
+    "min-width": "auto", "overflow-wrap": "normal", "word-break": "normal", "white-space": "normal",
+    width: "auto", "max-width": "none", padding: "0", border: "0",
+  };
+  for (const [name, value] of Object.entries(defaults)) if (!(name in out)) out[name] = value;
+  for (const [name, entry] of cascaded) out[name] = entry.value;
+  out.getPropertyValue = (name) => out[name.toLowerCase()] ?? "";
+  return out;
+}
+
+function pxOf(value) {
+  const m = /(-?\d+(?:\.\d+)?)px/.exec(value || "");
+  return m ? Number(m[1]) : 0;
+}
+
+function paddingOf(cs) {
+  const p = (cs.padding || "0").split(/\s+/).map(pxOf);
+  return { top: p[0] || 0, right: p[1] ?? p[0] ?? 0, bottom: p[2] ?? p[0] ?? 0, left: p[3] ?? p[1] ?? p[0] ?? 0 };
+}
+
+function borderOf(cs) {
+  const b = (cs.border || "0").split(/\s+/).map(pxOf);
+  return { left: b[0] || 0, right: b[0] || 0 };
+}
+
 function parseHTML(html) {
   const docRoot = new Element("#document");
   docRoot.tagName = "#DOCUMENT";
@@ -341,6 +507,9 @@ const document = {
 
 const NOW = 1798705000000;
 const flowDir = "/home/danwid/ai/taure/demo";
+const LONG_DIR = "/home/danwid/ai/taure/" + "unbrokenpathsegment".repeat(8) + "-flow-20261231-080957-46";
+const LONG_TOKEN = "x".repeat(110);
+const LONG_GOAL = "Make flows need fewer operator touches without raising reversals, even when a path is " + LONG_TOKEN;
 const session = (id, extra = {}) => ({
   id, state: "idle", title: "Session " + id, agent: "pi", model: "deepseek", dir: flowDir,
   turns: 3, cost: 0.25, idle: 120, flow: null, request: null,
@@ -363,6 +532,14 @@ const sample = {
   deck: {
     seq: 1,
     cards: [{
+      id: "c-pending-22", from: "52", kind: "merge",
+      title: "Flow 22 (docs) is done",
+      body: "Kind: docs\nWhy: merged", options: ["Merge", "Hold"],
+      recommend: 1, dissent: [], risk: "medium", status: "pending", choice: 1, note: "",
+      deliver_at: NOW + 5000, delivery: null, key: "merge:22", link: null,
+      thread: "t-steward", files: [], act: { type: "merge", flow: 22 },
+      created: NOW - 20000,
+    }, {
       id: "c-gate-21", from: "51", kind: "gate",
       title: "Flow 21 (build) is at its gate",
       body: "Kind: build\nWhy: checks passed", options: ["Approve", "Reject", "Send back"],
@@ -376,8 +553,8 @@ const sample = {
     threads: [
       thread("t-steward", {
         title: "Make flows need fewer touches",
-        to: 50, flow: 20, goal: "Make flows need fewer operator touches without raising reversals.",
-        dir: "/home/danwid/ai/taure/demo", wake: "09:00", unread: 1, read: 3, count: 4,
+        to: 50, flow: 20, goal: LONG_GOAL,
+        dir: LONG_DIR, wake: "09:00", unread: 1, read: 3, count: 4,
         last: { from: "50", at: NOW - 60000 },
       }),
       thread("t-idle", {
@@ -388,11 +565,16 @@ const sample = {
       }),
       thread("t-plain", {
         title: "Stuck on the schema", from: "57", to: 57, unread: 2, read: 1, count: 3,
-        last: { from: "57", at: NOW - 180000 },
+        last: { from: "57", at: NOW - 1000 },
       }),
       thread("t-closed", {
         title: "Old question", from: "57", to: 57, status: "closed", unread: 0, read: 1, count: 1,
         last: { from: "operator", at: NOW - 7200000 },
+      }),
+      thread("t-closed-goal", {
+        title: "Finished goal", to: 70, flow: 90, goal: "Leave the old area tidy.",
+        dir: "/home/danwid/ai/taure/old", status: "closed", unread: 0, read: 1, count: 1,
+        last: { from: "operator", at: NOW - 3600000 },
       }),
     ],
   },
@@ -413,6 +595,8 @@ const sample = {
       flow(22, { kind: "docs", state: "done", parent: 20, session: 52, cost: 0.5, reason: "merged" }),
       flow(30, { kind: "conduct", state: "authoring", parent: null, session: 60, cost: 0.2 }),
       flow(31, { kind: "task", state: "authoring", parent: 30, session: 61, cost: 0.1 }),
+      flow(40, { kind: "conduct", state: "at_gate", parent: null, session: 67, cost: 0.3, reason: "plan ready", dir: "/home/danwid/ai/taure/external" }),
+      flow(90, { kind: "conduct", state: "done", parent: null, session: 70, cost: 0.1, reason: "merged" }),
     ],
   },
 };
@@ -502,19 +686,27 @@ const check = (ok, msg) => {
 
 const threads = document.getElementById("threads");
 const cards = threads.querySelectorAll(".steward, .thread");
-check(cards.length === 4, "four thread/steward rows render");
+check(cards.length === 5, "five thread/steward rows render (three open and two closed)");
 const order = cards.slice(0, 3).map((e) => (e.querySelector(".title") || e).textContent.trim());
 check(order[0] === "Make flows need fewer touches", "waiting steward floats to the top");
-check(order[1] === "Stuck on the schema", "unread plain thread floats above idle threads");
+check(order[1] === "Stuck on the schema",
+  "plain no-flow thread is not lifted by an unrelated root at_gate flow");
 check(order[2] === "Keep the docs tidy", "idle steward comes after what needs the operator");
 
 const steward = cards.find((e) => e.classList.contains("steward") && e.textContent.includes("Make flows need fewer touches"));
 const idle = cards.find((e) => e.classList.contains("steward") && e.textContent.includes("Keep the docs tidy"));
 const plain = cards.find((e) => e.classList.contains("thread") && e.textContent.includes("Stuck on the schema"));
+const closedGoal = cards.find((e) => e.classList.contains("thread") && e.textContent.includes("Finished goal"));
 check(!!steward && !!idle && !!plain, "goal threads are stewards and non-goal threads keep plain rows");
+check(closedGoal && !closedGoal.classList.contains("steward") &&
+  !closedGoal.textContent.includes("Open proposals") && closedGoal.textContent.includes("goal"),
+  "a closed goal stays a plain row under Closed");
+check(!threads.hasAttribute("aria-live"), "the list is not an aria-live region that re-announces every render");
 
-check(steward && steward.querySelector(".charter .text").textContent.trim() ===
-  "Make flows need fewer operator touches without raising reversals.", "steward shows its charter (done when)");
+check(steward && steward.querySelector(".charter .text").textContent.trim() === LONG_GOAL,
+  "steward shows its charter (done when)");
+check(steward.querySelector(".sub").textContent.includes(LONG_DIR) &&
+  steward.textContent.includes(LONG_TOKEN), "steward renders long unbroken dir and charter text");
 const workText = steward.querySelector(".flows").textContent;
 check(workText.includes("#20") && workText.includes("conductor") && workText.includes("working"),
   "steward current work shows the conductor and its state");
@@ -526,8 +718,11 @@ const pr = steward.querySelector(".flow-line a");
 check(pr && pr.href === "https://github.com/Taure/demo/pull/7", "steward flow keeps its pull request link");
 const propText = steward.querySelector(".proposals").textContent;
 check(propText.includes("Open proposals") && propText.includes("Flow 21 (build) is at its gate") &&
-  propText.includes("on top of the deck") && propText.includes("recommended: Approve"),
-  "steward shows its open proposal and recommendation");
+  propText.includes("1 card before it on the deck") && propText.includes("recommended: Approve"),
+  "steward proposal position follows the pending-first deck order");
+check(propText.includes("Flow 22 (docs) is done") &&
+  propText.includes("on top of the deck, in its veto window") && propText.includes("recommended: Merge"),
+  "a pending proposal is described as the top card in its veto window");
 check(idle.querySelector(".proposals").textContent.includes("Nothing waits on you."),
   "steward without proposals says so");
 check(!plain.querySelector(".charter") && !plain.textContent.includes("Current work") &&
@@ -537,8 +732,7 @@ check(!plain.querySelector(".charter") && !plain.textContent.includes("Current w
 steward.dispatchEvent({ type: "click" });
 await settle();
 check(!document.getElementById("talk-view").classList.contains("hidden"), "clicking a steward opens its thread");
-check(document.getElementById("talk-done").textContent ===
-  "Make flows need fewer operator touches without raising reversals.", "thread view keeps the charter");
+check(document.getElementById("talk-done").textContent === LONG_GOAL, "thread view keeps the charter");
 check(document.getElementById("talk-waits").textContent.includes("Flow 21 (build) is at its gate"),
   "thread view shows open proposals");
 check(document.getElementById("talk-work").textContent.includes("#21") &&
@@ -546,21 +740,52 @@ check(document.getElementById("talk-work").textContent.includes("#21") &&
 check(posts.some((p) => p.path === "/api/threads/t-steward/read" && p.body.n === 4),
   "opening a steward still marks the thread read (ADR 0007)");
 
-// Layout at 360 px: every steward part wraps, nothing relies on a wide measure.
-check(appCss.includes("@media (max-width: 400px)") && appCss.includes("main { padding: 10px; }"),
-  "phone breakpoint covers a 360 px viewport");
-const stewardCss = appCss.slice(appCss.indexOf(".steward {"), appCss.indexOf("#talk-view h3"));
-check(stewardCss.includes("min-width: 0") && stewardCss.includes("overflow-wrap: anywhere"),
-  "steward cards can shrink and wrap long paths/charters");
-check(stewardCss.includes(".steward .title-row") && stewardCss.includes("flex-wrap: wrap") &&
-  stewardCss.includes(".proposal") && stewardCss.includes("width: 100%"),
-  "steward header and proposals wrap to the phone column");
-check(!/\.steward[^{]*\{[^}]*white-space:\s*nowrap/.test(appCss), "steward text is never forced onto one line");
-check(!/\b(width|min-width):\s*(\d+)px/.test(stewardCss.replace(/min-width:\s*0/g, "")) ||
-  ![...stewardCss.matchAll(/\b(?:width|min-width):\s*(\d+)px/g)].some((m) => Number(m[1]) > 320),
-  "no steward rule demands more than a 360 px viewport");
-check(appCss.includes("grid-template-columns: 1fr") || appCss.includes("@media (max-width: 720px)"),
-  "phone styles stay one column");
+// Layout at 360 px: resolve the real CSS cascade for the rendered steward and
+// check the box model of the phone column and every part inside it.
+const main = document.querySelector("main");
+const mainCs = getComputedStyle(main);
+const mainPad = paddingOf(mainCs);
+check(mainPad.left === 10 && mainPad.right === 10,
+  "the 400 px phone rule applies to main at 360 px");
+const stewardCs = getComputedStyle(steward);
+const stewardPad = paddingOf(stewardCs);
+const stewardBorder = borderOf(stewardCs);
+const inner = VIEWPORT - mainPad.left - mainPad.right - stewardPad.left - stewardPad.right -
+  stewardBorder.left - stewardBorder.right;
+check(stewardCs["box-sizing"] === "border-box" && inner > 0 && inner < VIEWPORT,
+  "steward card fits inside the 360 px content column (" + inner + " px inner)");
+check(stewardPad.left === 12 && stewardPad.right === 12,
+  "the 400 px phone rule applies to the steward card at 360 px");
+check(parseFloat(stewardCs["min-width"]) === 0 && stewardCs["overflow-wrap"] === "anywhere",
+  "steward card can shrink and wrap its long dir and charter");
+const titleRowCs = getComputedStyle(steward.querySelector(".title-row"));
+check(titleRowCs.display === "flex" && titleRowCs["flex-wrap"] === "wrap" &&
+  parseFloat(titleRowCs["min-width"]) === 0, "steward header row wraps inside the card");
+const flowHeadCs = getComputedStyle(steward.querySelector(".flow-head"));
+check(flowHeadCs.display === "flex" && flowHeadCs["flex-wrap"] === "wrap" &&
+  parseFloat(flowHeadCs["min-width"]) === 0, "steward flow row wraps inside the card");
+const charterCs = getComputedStyle(steward.querySelector(".charter .text"));
+check(charterCs["overflow-wrap"] === "anywhere" && charterCs["white-space"] === "pre-wrap",
+  "the long unbroken charter can wrap anywhere and keeps line breaks");
+const longEls = [
+  steward.querySelector(".title"), steward.querySelector(".sub"), steward.querySelector(".charter .text"),
+  steward.querySelector(".flow-line"), steward.querySelector(".flow-meta"),
+  steward.querySelector(".proposal .p-title"), steward.querySelector(".proposal .p-meta"),
+];
+check(longEls.every((e) => /^(anywhere|break-word)$/.test(getComputedStyle(e)["overflow-wrap"]) ||
+  getComputedStyle(e)["word-break"] === "break-word"),
+  "every steward text block that can hold a path or title wraps anywhere");
+const proposalCs = getComputedStyle(steward.querySelector(".proposal"));
+check(proposalCs.width === "100%" && proposalCs["box-sizing"] === "border-box" &&
+  parseFloat(proposalCs["min-width"]) === 0, "proposal button fits the card at 100% border-box width");
+const tooWide = [steward, ...steward.querySelectorAll("*")].filter((e) => {
+  const c = getComputedStyle(e);
+  const width = /^\d+(\.\d+)?px$/.test(c.width) ? pxOf(c.width) : null;
+  const minWidth = /^\d+(\.\d+)?px$/.test(c["min-width"]) ? pxOf(c["min-width"]) : null;
+  return (width !== null && width > inner) || (minWidth !== null && minWidth > inner) ||
+    c["white-space"] === "nowrap";
+});
+check(tooWide.length === 0, "no steward element demands more than the 360 px column or nowrap");
 check(!/innerHTML|outerHTML|insertAdjacentHTML/.test(appJs), "the screen never uses innerHTML");
 check(indexHtml.includes("Content-Security-Policy") && !/<script(?![^>]*\bsrc=)[^>]*>/.test(indexHtml),
   "no inline scripts are introduced");
