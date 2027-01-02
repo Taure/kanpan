@@ -1,6 +1,15 @@
 # From approving actions to steering intent: kanpan v2
 
-Research note, 2026-12-30. Builds on, without repeating: [decision_deck research](../../../../widgrensit/decision_deck/docs/research.md) (cited as DD-n), [on-the-run.md](on-the-run.md) (phone, watch, voice, charters) and shikisha's [flows.md](../../../shikisha/docs/flows.md). **Unverified** marks what I could not confirm from a primary source.
+Research note, 2026-12-30; **v2.1, 2027-01-01**, folding in the operator thread `01a2d274-bf39-78d9-8360-259204410041` ("Make it amazing", then "do what you feel is best"). Builds on, without repeating: [decision_deck research](../../../../widgrensit/decision_deck/docs/research.md) (cited as DD-n), [on-the-run.md](on-the-run.md) (phone, watch, voice, charters) and shikisha's [flows.md](../../../shikisha/docs/flows.md). **Unverified** marks what I could not confirm from a primary source.
+
+## v2.1 changes (2027-01-01)
+
+Folded in from the operator thread and the week that produced it:
+
+- New principle 13: work reports itself; silence and bounced replies are bugs, picks are attributed, and dissent rides on the card face.
+- Experiments: the reporting fixes are inserted as the new first experiment; the rest keep their relative order, and the telemetry and brief items note what already exists (`kanpan_stats`, `kanpan_brief`).
+- Open questions 2 and 3 carry interim calls (no level 3 yet; an EUR budget default), made by session 123 under the operator's delegation and his to reverse.
+- The mapping table gains rows for flow handoffs, pick attribution, and the brief and stats that already exist.
 
 ## Framing
 
@@ -36,6 +45,8 @@ Shipped products in 2025-26 converge on parts of this: a lead that splits work a
 
 12. **Report outcomes at breakpoints, readable at a glance.** Interrupt at breakpoints and keep status peripheral (DD-1, DD-7). Half of smartwatch sessions last under 5 seconds; about two thirds are glances ([Visuri et al., CHI 2017](https://zhannina.github.io/papers/chi17.pdf)). *kanpan: a brief replaces the queue, and the watch shows one number and one colour.*
 
+13. **Work reports itself, and decisions show their evidence.** Added 2027-01-01 from a week that proved the opposite: two flows ended on 2026-12-31 and nobody told the operator, who had to ask *status?*; his replies in the old thread bounced off a dead session; a gate card was picked Approve while its review said REVISE and the journal did not record who picked. *kanpan: every flow end leaves a written handoff in the thread that owns it; a thread whose owner session is gone escalates to the operator with a summary instead of bouncing; a pick is attributed in the journal and the reviewer's dissent rides on the card face.*
+
 ## Proposed interaction model
 
 ### Surfaces
@@ -67,6 +78,9 @@ Stewards wake on a schedule and on events (CI red, an issue, a flow ended, a tel
 | **Standing order** | None (DD exp 2) | Operator-only journal event: scope (steward × repo × flow kind × size), level, expiry (default 7 days), cited by every act it permits |
 | **Autonomy level** | Gates: `proposed`, plan, merge (`M`) | Decides which gates wait for the operator and which run a veto window |
 | **Budget** | Per-session budget, `renew`, `spent` events | Daily budget per steward; flow-level budget is "still to come" in flows.md |
+| **Flow handoff** | None: flows 45 and 46 ended on 2026-12-31 without a word | A written handoff in the owning thread on every flow end; a dead owner escalates instead of bouncing |
+| **Pick attribution** | `card.picked` carries the choice, not the picker | The picker in the journal event; the latest review verdict on the gate card face |
+| **Brief and stats** | `kanpan_brief` (Done tab, from `flow.*` events) and `kanpan_stats` (Log tab) already exist | Three-times-a-day delivery and the four measure pairs |
 
 Levels (level 1 is today's conductor):
 
@@ -120,21 +134,24 @@ Kill criterion: if after 3 weeks minutes per merged PR have not fallen, or rever
 
 ## Experiments, ranked
 
-1. **Baseline telemetry (S).** *Hypothesis:* permission cards are over 60% of cards, most picked in under 2 s. *Build:* timings on existing journal events; join cards to flows and merged PRs. *Signal:* numbers for the four pairs; the card kinds that should not exist, named. (Extends DD exp 1.)
-2. **Classifier mode for flow authors (S).** *Hypothesis:* small-task authors on vibe in `smart-approve` (opencode, today's author, has no such mode) cut permission cards per flow from about 5 to under 1, and nothing escapes the worktree. *Build:* a flow-role config change and a log of what the classifier allowed. *Signal:* cards per flow; no write outside the worktree; no reversal traced to an auto-allowed command.
-3. **Charter as intent, with a back-brief, on today's conductor (S).** *Hypothesis:* a conductor given written intent and asked to back-brief gets fewer plan send-backs. *Build:* a charter template as the first text of `shikisha conduct`; a `conductor.md` line asking for a restatement first. *Signal:* send-backs per plan; operator time per gate.
-4. **The brief (M).** *Hypothesis:* with a brief three times a day, the operator opens kanpan at most four times a day and no blocking decision waits more than one batch. *Build:* composed from the journal, `flows` and `gh`; delivered by ntfy or Web Push (on-the-run §3); read aloud. *Signal:* deck opens per day, return-to-first-action time, blocked-agent wait.
-5. **kanpan steward at level 2 with a veto window (M).** *Hypothesis:* small task flows that self-start after 15 minutes raise merged PRs per week without raising reversals or merge-gate rejections. *Build:* standing orders as journal events; kanpan approves after the window under gate option (a) or (c). *Signal:* merged PRs, merge-gate reject rate, vetoes used.
-6. **Trust ledger and earned levels (M).** *Hypothesis:* acceptance diverges by steward and kind, and promoting by record keeps reversals flat as autonomy rises. *Build:* per steward × kind aggregates from the journal on each decision; automatic demotion. *Signal:* reversal rate by level.
-7. **Budget dial and watch complication (M).** *Hypothesis:* with budget as the control, the operator edits budgets weekly instead of approving actions hourly, and cost per merged PR falls. *Build:* a per-steward budget across flows (needs shikisha's flow-level budget); a phone dial; the complication via Web Push or ntfy. *Signal:* budget edits against card picks; cost per merged PR.
+v2.1 (2027-01-01) inserts the reporting fixes at the top, after the operator thread; the rest keep their relative order.
 
-Push-to-talk to stewards (DD exp 3, on-the-run §5) comes after 4, once there is a steward worth talking to.
+1. **Work reports itself (S-M).** *New in v2.1.* *Hypothesis:* with a written handoff in the owning thread on every flow end, an escalation when a thread owner session dies, and attributed picks with the review verdict on the card face, the operator stops asking for status and no reply bounces silently. *Build:* flow-end and session-liveness detection from the flow and session polling `kanpan_fleet` already does; the handoff composed from the report and review files of the flow and its PR link; the picker recorded in `card.picked`; the latest review verdict on the gate card face (ADR 0013). *Signal:* handoffs per flow end; time from flow end to the operator seeing it; bounced replies, which should be zero. A plan flow started 2027-01-01.
+2. **Baseline telemetry (S).** *Hypothesis:* permission cards are over 60% of cards, most picked in under 2 s. *Build:* `kanpan_stats` and the Log tab already read the journal; extend to timings joined to flows and merged PRs. *Signal:* numbers for the four pairs; the card kinds that should not exist, named. (Extends DD exp 1.)
+3. **Classifier mode for flow authors (S).** *Hypothesis:* small-task authors on vibe in `smart-approve` (opencode, today's author, has no such mode) cut permission cards per flow from about 5 to under 1, and nothing escapes the worktree. *Build:* a flow-role config change and a log of what the classifier allowed. *Signal:* cards per flow; no write outside the worktree; no reversal traced to an auto-allowed command.
+4. **Charter as intent, with a back-brief, on today's conductor (S).** *Hypothesis:* a conductor given written intent and asked to back-brief gets fewer plan send-backs. *Build:* a charter template as the first text of `shikisha conduct`; a `conductor.md` line asking for a restatement first. *Signal:* send-backs per plan; operator time per gate.
+5. **The brief (M).** *Hypothesis:* with a brief three times a day, the operator opens kanpan at most four times a day and no blocking decision waits more than one batch. *Build:* `kanpan_brief` and the Done tab already compose from `flow.*` events; add delivery by ntfy or Web Push (on-the-run §3) and read-aloud, once experiment 1 makes the inputs trustworthy. *Signal:* deck opens per day, return-to-first-action time, blocked-agent wait.
+6. **kanpan steward at level 2 with a veto window (M).** *Hypothesis:* small task flows that self-start after 15 minutes raise merged PRs per week without raising reversals or merge-gate rejections. *Build:* standing orders as journal events; kanpan approves after the window under gate option (a) or (c). *Signal:* merged PRs, merge-gate reject rate, vetoes used.
+7. **Trust ledger and earned levels (M).** *Hypothesis:* acceptance diverges by steward and kind, and promoting by record keeps reversals flat as autonomy rises. *Build:* per steward × kind aggregates from the journal on each decision; automatic demotion. *Signal:* reversal rate by level.
+8. **Budget dial and watch complication (M).** *Hypothesis:* with budget as the control, the operator edits budgets weekly instead of approving actions hourly, and cost per merged PR falls. *Build:* a per-steward budget across flows (needs shikisha's flow-level budget); a phone dial; the complication via Web Push or ntfy. *Signal:* budget edits against card picks; cost per merged PR.
+
+Push-to-talk to stewards (DD exp 3, on-the-run §5) comes after 5, once there is a steward worth talking to.
 
 ## Open questions for the operator
 
-1. For permission requests inside flows: A (sandbox), B (standing orders), C (classifier modes) or D (keep and measure)? Experiment 2 tests C.
-2. Is there any kind of work (docs, tests, dependency bumps) you would let merge without your `M`, sampled afterwards? If not, level 3 is off the table, which is a fine answer.
-3. Budget unit and size: EUR or tokens, and how much per steward per day?
+1. For permission requests inside flows: A (sandbox), B (standing orders), C (classifier modes) or D (keep and measure)? Experiment 3 tests C.
+2. Is there any kind of work (docs, tests, dependency bumps) you would let merge without your `M`, sampled afterwards? If not, level 3 is off the table, which is a fine answer. **Interim call, 2027-01-01** (session 123, under the operator's delegation): no level 3 yet; stewards start at level 1 and earn veto windows with track record. He can reverse this on any charter.
+3. Budget unit and size: EUR or tokens, and how much per steward per day? **Proposed default, 2027-01-01** (same delegation): EUR, capped per steward per day and enforced outside the agent; EUR 5 per steward per day, reviewed at the charter's 14 days. The dial stays the operator's.
 4. Where do charters and orders live: kanpan's journal or shikisha's config beside `conductor.md`? That decides which daemon enforces them.
 5. May the kanpan steward change the deck that gates it at all? Suggested: never auth, telemetry or policy.
 6. What counts as a reversal: only reverts, or also fix-ups you asked for?
