@@ -531,7 +531,23 @@
       ...tops.map((f) => flowTree(f)),
     ];
     const loose = p.sessions.filter((s) => !placed.has(s.id));
-    items.push(...loose.map((s) => el("li", {}, session(s))));
+    // A loose session nests under the session that opened it when that one is
+    // loose too; a missing parent or a cycle stays flat rather than looping.
+    const looseIds = new Set(loose.map((s) => s.id));
+    const parentOf = (s) => {
+      const c = s.charter;
+      if (!c || !/^[0-9]+$/.test(c.parent)) return null;
+      const parent = Number(c.parent);
+      return parent !== s.id && looseIds.has(parent) ? parent : null;
+    };
+    const sessionTree = (s) => {
+      placed.add(s.id);
+      const kids = loose.filter((c) => parentOf(c) === s.id).sort((a, b) => a.id - b.id);
+      const below = kids.map((c) => sessionTree(c));
+      return el("li", {}, session(s), below.length ? el("ul", { class: "tree" }, below) : null);
+    };
+    items.push(...loose.filter((s) => parentOf(s) === null).map((s) => sessionTree(s)));
+    items.push(...loose.filter((s) => !placed.has(s.id)).map((s) => el("li", {}, session(s))));
     const finished = done.filter((f) => !seen.has(f.id));
     const cost = live.reduce((n, f) => n + f.cost, 0) + loose.reduce((n, s) => n + s.cost, 0);
     const waiting = p.sessions.filter((s) => s.request || s.state === "waiting").length;

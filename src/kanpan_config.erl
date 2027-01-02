@@ -40,6 +40,8 @@ split hold (docs/adr/0002).
     idle/0,
     children/0,
     orphan_grace/0,
+    auto_retire/0,
+    git/0,
     compact_at/0,
     cli_env/0
 ]).
@@ -460,6 +462,29 @@ orphan_grace() ->
     case application:get_env(kanpan, orphan_grace) of
         {ok, S} when is_integer(S), S >= 0 -> S;
         _ -> 900
+    end.
+
+-doc "Whether the reaper may close a session that proves the closure contract (ADR 0014).".
+-spec auto_retire() -> boolean().
+auto_retire() ->
+    case application:get_env(kanpan, auto_retire) of
+        {ok, B} when is_boolean(B) -> B;
+        _ -> false
+    end.
+
+-doc "The git program, by full path, or why there is none, for the clean-directory check.".
+-spec git() -> {ok, file:filename()} | {error, binary()}.
+git() ->
+    case application:get_env(kanpan, git) of
+        {ok, Path} when is_list(Path) -> executable(Path);
+        {ok, Path} when is_binary(Path) -> executable(binary_to_list(Path));
+        _ -> executable("/usr/bin/git")
+    end.
+
+executable(Path) ->
+    case filename:pathtype(Path) =:= absolute andalso filelib:is_regular(Path) of
+        true -> {ok, Path};
+        false -> {error, ~"git must be the full path of a program"}
     end.
 
 -doc """

@@ -739,6 +739,10 @@ const sample = {
       session(52, { title: "Flow 22 author", flow: 22 }),
       session(60, { title: "Docs conductor", state: "idle", flow: 30 }),
       session(57, { title: "Schema author", state: "idle", flow: null }),
+      session(58, { title: "Schema helper", state: "idle", flow: null,
+        charter: { purpose: "Help 57 with the schema", parent: "57" } }),
+      session(59, { title: "Orphaned helper", state: "idle", flow: null,
+        charter: { purpose: "Help a session that is gone", parent: "999" } }),
     ],
     flows: [
       flow(20, { kind: "conduct", state: "working", parent: null, session: 50, cost: 0.4 }),
@@ -948,6 +952,20 @@ const tooWide = [steward, ...steward.querySelectorAll("*")].filter((e) => {
 check(tooWide.length === 0, "no steward element demands more than the 360 px column or nowrap");
 check(mediaMatches("print") === false && mediaMatches("(orientation: landscape)") === false,
   "unknown media conditions do not match silently");
+// The fleet tree nests a loose session under the session that opened it, and
+// keeps a session flat when its parent is gone (ADR 0014).
+const ancestors = (node) => {
+  const out = [];
+  for (let p = node && node.parentNode; p; p = p.parentNode) out.push(p);
+  return out;
+};
+const s57 = document.getElementById("s-57");
+const s58 = document.getElementById("s-58");
+const s59 = document.getElementById("s-59");
+check(!!s57 && !!s58 && ancestors(s58).includes(s57.parentNode) && !ancestors(s58).includes(s57),
+  "a loose session nests inside the list item of the session that opened it");
+check(!!s59 && s57 && !ancestors(s59).includes(s57.parentNode),
+  "a session whose parent is gone stays flat in the tree");
 check(!/innerHTML|outerHTML|insertAdjacentHTML/.test(appJs), "the screen never uses innerHTML");
 check(indexHtml.includes("Content-Security-Policy") && !/<script(?![^>]*\bsrc=)[^>]*>/.test(indexHtml),
   "no inline scripts are introduced");

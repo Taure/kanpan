@@ -14,7 +14,7 @@ never reported are run again: delivery is at least once.
 
 -export([start_link/0, start_link/1]).
 -export([ask/1, open/2, pick/3, undo/1, later/1, dismiss/1, withdraw/2]).
--export([card/1, await/2, snapshot/0, record/1, charters/0, stats/0, brief/1]).
+-export([card/1, await/2, snapshot/0, record/1, charters/0, addressed/1, stats/0, brief/1]).
 -export([thread_open/2, thread_say/3, thread_read/2, thread_close/3, thread/2, thread_await/3]).
 -export([goals/0, aims/0, thread_route/2, wakes/0, review/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -233,6 +233,11 @@ record(Event) ->
 charters() ->
     call(charters).
 
+-doc "Whether an open thread addresses the session (ADR 0014).".
+-spec addressed(pos_integer()) -> boolean().
+addressed(N) when is_integer(N), N > 0 ->
+    call({addressed, N}).
+
 -doc "What the deck answers: it is this module's own process, so its replies are what the specs say.".
 -spec call(term()) -> dynamic().
 call(Request) ->
@@ -433,6 +438,18 @@ handle_call(snapshot, _From, #{state := S, journal := #{seq := Seq}} = D) ->
             threads => [kanpan_thread:summary(T) || T <- kanpan_state:threads(S)]
         },
         D};
+handle_call({addressed, N}, _From, #{state := S} = D) when is_integer(N) ->
+    Answer = lists:any(
+        fun
+            (T) when is_map(T) ->
+                maps:get(status, T, undefined) =:= open andalso
+                    maps:get(to, T, undefined) =:= N;
+            (_) ->
+                false
+        end,
+        kanpan_state:threads(S)
+    ),
+    {reply, Answer, D};
 handle_call({record, #{~"type" := Type} = Event}, _From, D) when is_binary(Type) ->
     case binary:match(Type, [~"card.", ~"thread."]) of
         {0, _} ->

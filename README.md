@@ -26,9 +26,12 @@ Status: phase 1, local only. Works and is dogfooded; not released.
 - **Spawn and retire.** The operator opens a session with a purpose. An agent
   can propose one; the operator decides. Each session has a charter: what it
   is for and who opened it.
-- **A reaper that only asks.** A session idle beyond its limit, or one with no
-  recorded purpose, gets a card: Retire, Keep a day, Keep a week. Nothing is
-  closed without a pick.
+- **A reaper that asks, and sometimes closes.** A session idle beyond its
+  limit, or one with no recorded purpose, gets a card: Retire, Keep a day,
+  Keep a week. With `auto_retire` on, the reaper itself closes a session
+  whose charter parent is gone, past the orphan grace, with no children, no
+  open request or thread, and a clean directory (ADR 0014). Anything else
+  still waits for a pick.
 - **Talk.** An agent opens a thread when a card is not enough; the
   operator answers from the deck or the phone, and the answer goes into
   the agent's session. The operator can start a thread to any session.

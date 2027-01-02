@@ -6,8 +6,11 @@ The fleet as kanpan sees it: the sessions and flows of shikisha, read with
 What waits for the operator becomes a card: a session's permission request,
 a flow at its gate, and a session the reaper thinks has outlived its
 purpose or lost its parent. A card whose cause has gone (answered in the console, the session
-closed) is withdrawn. The reaper only ever asks: no session is closed
-without the operator's pick.
+closed) is withdrawn. The reaper only ever asks, unless the closure
+contract of ADR 0014 proves a session safe to close: an orphaned, purposed,
+childless session nothing waits on, in a clean directory, with auto
+retirement on (`kanpan_config:auto_retire/0`). A close that fails falls
+back to the card.
 
 A session is idle from the last time kanpan saw its turns change or saw it
 anything but idle. kanpan does not know what happened before it started, so
@@ -644,19 +647,89 @@ reap(Sessions, Seen, Charters, Now) ->
     Default = kanpan_config:idle() * 1000,
     Grace = kanpan_config:orphan_grace() * 1000,
     Live = #{N => true || #{id := N} <- Sessions},
-    [
-        {
-            iolist_to_binary([~"retire:", integer_to_binary(N), ~":", integer_to_binary(Since)]),
-            reap_card(S, Charter, Now - Since, Orphan)
-        }
-     || #{id := N, state := ~"idle", flow := undefined} = S <- Sessions,
-        {_, Since} <- [maps:get(N, Seen)],
-        Charter <- [maps:get(N, Charters, undefined)],
-        Orphan <- [orphan(N, Charter, Live)],
-        Now - Since > limit(Charter, Default) orelse
-            (Orphan =/= false andalso Now - Since > Grace),
-        not kept(Charter, Now)
-    ].
+    Auto = kanpan_config:auto_retire(),
+    lists:filtermap(
+        fun(Candidate) -> reap_one(Candidate, Sessions, Charters, Now, Grace, Auto) end,
+        [
+            {S, N, Since, Charter, Orphan}
+         || #{id := N, state := ~"idle", flow := undefined} = S <- Sessions,
+            {_, Since} <- [maps:get(N, Seen)],
+            Charter <- [maps:get(N, Charters, undefined)],
+            Orphan <- [orphan(N, Charter, Live)],
+            Now - Since > limit(Charter, Default) orelse
+                (Orphan =/= false andalso Now - Since > Grace),
+            not kept(Charter, Now)
+        ]
+    ).
+
+%% A candidate either proves the closure contract (ADR 0014) and is closed,
+%% the same act as the operator's Retire, or gets its card. A close that
+%% fails falls back to the card.
+reap_one({S, N, Since, Charter, Orphan} = Candidate, Sessions, Charters, Now, Grace, Auto) ->
+    Key = iolist_to_binary([~"retire:", integer_to_binary(N), ~":", integer_to_binary(Since)]),
+    Card = {Key, reap_card(S, Charter, Now - Since, Orphan)},
+    case Auto andalso closable(Candidate, Sessions, Charters, Now, Grace) of
+        true ->
+            case auto_close(N, Orphan, maps:get(dir, S)) of
+                ok ->
+                    false;
+                {error, _} ->
+                    {true, Card}
+            end;
+        false ->
+            {true, Card}
+    end.
+
+%% The contract but its last clause, the clean directory, which
+%% `auto_close` checks: the session is an orphan past its grace, purposed,
+%% childless, and nothing waits on it. Auto retirement being on is the
+%% caller's gate, so git and the deck are only asked when it is.
+closable({S, N, Since, Charter, Orphan}, Sessions, Charters, Now, Grace) ->
+    kanpan_reap:closable(#{
+        orphan => Orphan =/= false,
+        idle_ms => Now - Since,
+        grace_ms => Grace,
+        charter => Charter,
+        children => children_of(N, Sessions, Charters),
+        request => is_binary(maps:get(request, S)),
+        thread => kanpan_deck:addressed(N)
+    }).
+
+%% Live sessions this one opened: their charter names it as parent.
+children_of(N, Sessions, Charters) ->
+    length([
+        M
+     || #{id := M} <- Sessions,
+        M =/= N,
+        #{parent := P} <- [maps:get(M, Charters, undefined)],
+        session_of(P) =:= {ok, N}
+    ]).
+
+%% The last clause of the contract: the directory is clean. Fail closed.
+auto_close(N, Orphan, Dir) ->
+    case kanpan_git:clean(Dir) of
+        true ->
+            do_close(N, Orphan);
+        false ->
+            {error, ~"the directory is not clean"}
+    end.
+
+do_close(N, Orphan) ->
+    case kanpan_shikisha:close(N) of
+        ok ->
+            _ = kanpan_deck:record(#{
+                ~"type" => ~"agent.retired",
+                ~"session" => N,
+                ~"by" => ~"reaper"
+            }),
+            ?LOG_INFO(#{msg => ~"the reaper closed a session", session => N, orphan => Orphan}),
+            ok;
+        {error, Reason} = E ->
+            ?LOG_WARNING(#{
+                msg => ~"the reaper could not close a session", session => N, reason => Reason
+            }),
+            E
+    end.
 
 orphan(N, #{parent := P}, Live) ->
     case session_of(P) of
