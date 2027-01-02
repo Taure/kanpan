@@ -23,7 +23,12 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
 - `kanpan_act`: what a decided card does, run beside the deck. The options
   of each act are fixed here.
 - `kanpan_fleet`: polls `shikisha ls` and `flows`, opens and withdraws cards
-  for permission requests, gates and the reaper, spawns and retires.
+  for permission requests, gates and the reaper, spawns, retires and, by the
+  closure contract, closes.
+- `kanpan_reap`: pure. The closure contract (ADR 0014): whether an idle
+  session may close, from its charter, children, requests and threads.
+- `kanpan_git`: whether a session's directory is clean, by running `git
+  status --porcelain` by full path without a shell, bounded and timed.
 - `kanpan_gate`: pure. What a gate card shows of its flow (ADR 0013): the
   flow files it reads, cut to their shares, the names they go by, and the
   pull request link.
@@ -69,8 +74,11 @@ scripts, and a `kanpan` escript for agents. Decisions are in `docs/adr/`.
   body says how much is not shown and needs a hold to confirm.
 - A spawn directory is resolved on disk with links followed before it is
   checked against the roots, and the resolved path is the one opened.
-- The reaper only proposes. Nothing closes a session without a pick or the
-  operator's own retire.
+- The reaper proposes, and only closes by the contract in ADR 0014: with
+  `auto_retire` on, an orphaned session past its grace, with a recorded
+  purpose, no live children, no open request or thread, and a clean
+  directory under an allowed root. Anything else waits for a pick or the
+  operator's own retire. Agents never close sessions.
 - Every state change is a journal event appended and synced first; the state
   is a pure fold of the events. A new event type goes into `kanpan_state`
   with a test, and an unknown one changes nothing.

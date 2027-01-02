@@ -22,6 +22,7 @@
     spawn/1,
     reaper/1,
     lineage/1,
+    auto_reaper/1,
     restart/1,
     interrupted/1,
     compaction/1,
@@ -53,6 +54,7 @@ all() ->
         spawn,
         reaper,
         lineage,
+        auto_reaper,
         restart,
         interrupted,
         compaction,
@@ -92,6 +94,7 @@ init_per_testcase(_Case, Config) ->
         "  flow) F=$D/files/$3-$4; if [ \"$2\" = show ]; then [ -f $F ] && cat $F ||",
         " { echo 'shikisha: that file is not one the flow has read'; exit 1; }; fi ;;\n",
         "  send) [ -f $D/slowsend ] && sleep 3; true ;;\n",
+        "  close) sed -i \"/^$2\\t/d\" $D/sessions 2>/dev/null || true ;;\n",
         "esac\n"
     ]),
     ok = file:change_mode(Script, 8#700),
@@ -1056,6 +1059,50 @@ lineage(Config) ->
         wait_card(fun(#{~"kind" := K}) -> K =:= ~"retire" end),
     {_, _} = binary:match(Body, ~"Opened by: session 57\nIts parent, session 57, is gone."),
     {_, _} = binary:match(Body, ~"Idle for under a minute"),
+    ok.
+
+auto_reaper(Config) ->
+    Root = list_to_binary(?config(root, Config)),
+    Fake = ?config(fake, Config),
+    Dir = <<Root/binary, "/repo">>,
+    Git = filename:join(Fake, "git"),
+    ok = file:write_file(Git, ["#!/bin/sh\n[ -f ", Fake, "/dirty ] && echo ' M x'\nexit 0\n"]),
+    ok = file:change_mode(Git, 8#700),
+    application:set_env(kanpan, git, Git),
+    application:set_env(kanpan, auto_retire, true),
+    application:set_env(kanpan, orphan_grace, 0),
+    Charter = #{
+        ~"type" => ~"agent.chartered",
+        ~"session" => 99,
+        ~"purpose" => ~"Help 57",
+        ~"parent" => ~"57"
+    },
+    Line = iolist_to_binary([
+        ~"99\tidle\tauto\t1\t0.01\t", Dir, ~"\t-\t-\thelper\tclaude\tm\t-"
+    ]),
+    %% A clean directory: the reaper closes the orphan itself (ADR 0014),
+    %% the same act as the operator's Retire, and no card opens.
+    ok = kanpan_deck:record(Charter),
+    sessions([Line]),
+    wait_until(fun log/0, fun(Log) -> binary:match(Log, ~"close 99") =/= nomatch end),
+    timer:sleep(1500),
+    {200, #{~"deck" := #{~"cards" := Cards, ~"charters" := Charters}}} = get(
+        operator, "/api/state"
+    ),
+    [] = [C || #{~"kind" := ~"retire"} = C <- Cards],
+    [] = [C || #{~"session" := 99} = C <- Charters],
+    %% A dirty directory: the same orphan only gets a card and is not closed.
+    ok = file:write_file(filename:join(Fake, "dirty"), ~"x"),
+    ok = kanpan_deck:record(Charter),
+    sessions([Line]),
+    #{~"body" := Body} = wait_card(fun(#{~"kind" := K}) -> K =:= ~"retire" end),
+    {_, _} = binary:match(Body, ~"Its parent, session 57, is gone."),
+    timer:sleep(1500),
+    Log = log(),
+    [_] = binary:matches(Log, ~"close 99"),
+    application:unset_env(kanpan, auto_retire),
+    application:unset_env(kanpan, git),
+    application:set_env(kanpan, orphan_grace, 900),
     ok.
 
 restart(_Config) ->

@@ -90,6 +90,12 @@ charters_test() ->
     ),
     S1 = kanpan_state:apply(#{~"type" => ~"agent.retired", ~"session" => 4}, S),
     ?assertEqual(#{}, kanpan_state:charters(S1)),
+    %% The reaper's retirement carries extra fields (ADR 0014); the fold
+    %% matches only the type and the session.
+    S1b = kanpan_state:apply(
+        #{~"type" => ~"agent.retired", ~"session" => 4, ~"by" => ~"reaper"}, S
+    ),
+    ?assertEqual(#{}, kanpan_state:charters(S1b)),
     S2 = run([
         #{
             ~"type" => ~"agent.chartered",
